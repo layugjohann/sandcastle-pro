@@ -12,6 +12,7 @@ const USAGE = `Usage: npx sandcastle-pro init [--gate CMD ...] [--sandbox native
        npx sandcastle-pro run [--count N]
 
   init   Make this project ready for Runs. Never overwrites an existing file.
+         Checks Node, git and gh, naming each fix, and ends with the steps still left to do.
          Detects Gate commands from package scripts, Python project config and Makefile targets,
          and asks you to confirm or edit them. When origin is on GitHub and gh is logged in,
          offers to publish each Issue that passes the Gate as a Pull Request.

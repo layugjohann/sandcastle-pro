@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { promisify } from "node:util";
 import { readOptional } from "./files.js";
-import { AgentCallError, STAGE_NAMES, type AgentCall, type AgentResult, type Agent, type Finding, type PausableStage, type Review } from "./agent.js";
+import { AgentCallError, STAGE_NAMES, type AgentCall, type AgentResult, type Agent, type Effort, type Finding, type PausableStage, type Review, type TokenUsage } from "./agent.js";
 import { loadCodingStandards } from "./coding-standards.js";
 import { loadConfig, type Config } from "./config.js";
 import { runGate, withoutNpmExecPath, type GateResult } from "./gate.js";
@@ -13,7 +13,7 @@ import { fenced } from "./markdown.js";
 import { buildBodyWriterPrompt, buildImplementerPrompt, buildResumePrompt, buildReviewPrompt } from "./prompt.js";
 import { createGitHubPublisher, type Publisher } from "./publisher.js";
 import { buildPullRequestBody, buildWrittenPullRequestBody, stackedOnText, truncateStart, type PullRequestBodyInput, type StackedOnBaseIssue } from "./pull-request-body.js";
-import { formatUsage, type IssueUsage } from "./usage.js";
+import { formatUsage, sumUsage, type IssueUsage } from "./usage.js";
 
 const exec = promisify(execFile);
 
@@ -545,18 +545,13 @@ async function runIssue(issue: Issue, options: IssueContext): Promise<IssueResul
   const model = issue.model ?? config.model;
   const usage: IssueUsage = {};
 
-  if (resume?.stage !== "review-session") {
-    const implemented = await callAgent(issue, options, {
-      stage: "implementer",
-      prompt: resume
-        ? buildResumePrompt("implementer")
-        : buildImplementerPrompt(issue, await readOptional(join(repoDir, "GLOSSARY.md")), config.gate, config.sandbox),
-      model,
-      effort,
-      branch,
-      maxIterations: config.maxIterations.implementer,
-      resumeSession: resume?.sessionId,
-    });
+  const done = resume ? undefined : await finishedWork(repoDir, branch, base);
+  if (done) {
+    const note = `${branch} already has ${done} ahead of ${base}, so the Run skips the Implementer and goes straight to the Review Session and the Gate.`;
+    await store.comment(issue, `**Implementer skipped**: ${note}`);
+    log(`Issue ${issue.id}: ${note}`);
+  } else if (resume?.stage !== "review-session") {
+    const implemented = await implement(issue, options, { model, effort, base, resumeSession: resume?.sessionId });
     usage.implementer = implemented.usage;
     if (implemented.kind === "limit-reached") return pauseAtLimit(issue, { stage: "implementer", sessionId: implemented.sessionId }, usage, options);
   }
@@ -644,6 +639,57 @@ async function runIssue(issue: Issue, options: IssueContext): Promise<IssueResul
   log(summary(`Issue ${issue.id} is awaiting merge.`, branch, `passed (log: ${gateLog})`, [published, bodyNote, report]));
   return { outcome: "awaiting-merge", issue, branch, review, usage, pullRequest, bodyWriter: written.result };
 }
+
+/**
+ * Runs the Implementer one iteration at a time, up to `maxIterations.implementer`, and stops as soon as an iteration
+ * reports it printed the completion signal. Each further iteration is a fresh session with the same prompt. A resumed
+ * session gets exactly one iteration. The usage is the sum over every iteration, or unknown when any went unreported.
+ */
+async function implement(
+  issue: Issue,
+  options: IssueContext,
+  { model, effort, base, resumeSession }: { model: string; effort: Effort; base: string; resumeSession?: string },
+): Promise<AgentResult> {
+  const { repoDir, config, log } = options;
+  const prompt = buildImplementerPrompt(issue, await readOptional(join(repoDir, "GLOSSARY.md")), config.gate, config.sandbox);
+  const iterations = resumeSession ? 1 : config.maxIterations.implementer;
+  const usages: (TokenUsage | undefined)[] = [];
+  const total = () => (usages.every((u) => u !== undefined) ? sumUsage(usages as TokenUsage[]) : undefined);
+  for (let i = 1; ; i++) {
+    const result = await callAgent(issue, options, {
+      stage: "implementer",
+      prompt: i === 1 && resumeSession ? buildResumePrompt("implementer") : prompt,
+      model,
+      effort,
+      branch: issue.branch,
+      maxIterations: 1,
+      resumeSession: i === 1 ? resumeSession : undefined,
+    });
+    usages.push(result.usage);
+    if (result.kind === "limit-reached") return { ...result, usage: total() };
+    if (result.finished || i >= iterations) {
+      if (!result.finished) log(`Issue ${issue.id}: the Implementer did not print the completion signal in ${i} iteration(s); going on to the Review Session.`);
+      return { ...result, usage: total() };
+    }
+    log(`Issue ${issue.id}: the Implementer did not print the completion signal; starting iteration ${i + 1} of ${iterations} on ${issue.branch} (based on ${base}).`);
+  }
+}
+
+/**
+ * How many commits `branch` already has ahead of `base`, as "N commit(s)", when a fresh start finds finished work
+ * there, as when an Issue whose Implementer already ran is picked again. Undefined when there are none, or when the
+ * tip is the Run's own work-in-progress commit for an Implementer that failed or paused, whose work is unfinished.
+ */
+async function finishedWork(repoDir: string, branch: string, base: string): Promise<string | undefined> {
+  const ahead = Number(await git(repoDir, "rev-list", "--count", `${base}..${branch}`));
+  if (ahead === 0) return undefined;
+  const tip = await git(repoDir, "log", "-1", "--format=%s", branch);
+  if (UNFINISHED_IMPLEMENTER.test(tip)) return undefined;
+  return ahead === 1 ? "1 commit" : `${ahead} commits`;
+}
+
+/** The subject of the commit `commitWorkInProgress` makes when the Implementer fails or pauses. */
+const UNFINISHED_IMPLEMENTER = /^WIP: (Implementer failed|paused .* in the Implementer) \(sandcastle-pro\)$/;
 
 /** The Base Issue whose branch is `base`, for a Stacked Issue; undefined when `base` is the target branch. */
 async function baseIssueOf(base: string, { targetBranch, store }: IssueContext): Promise<StackedOnBaseIssue | undefined> {
@@ -840,10 +886,24 @@ async function recoverFromFailure(issue: Issue, stage: PausableStage, error: unk
     log(`Issue ${issue.id} is paused: the ${stageName} failed and the next Run resumes its session.`);
     return;
   }
-  await commitWorkInProgress(repoDir, branch, `WIP: ${stageName} failed (sandcastle-pro)`);
+  const wip = `WIP: ${stageName} failed (sandcastle-pro)`;
+  await commitWorkInProgress(repoDir, branch, wip);
+  if (stage === "implementer" && !(error instanceof AgentCallError && error.finished)) await markUnfinished(repoDir, branch, baseOf(issue, targetBranch), wip);
   await store.transition(issue, "ready-for-agent");
   const deleted = await deleteBranchIfEmpty(repoDir, branch, baseOf(issue, targetBranch));
   log(`Issue ${issue.id} is back to ready-for-agent: the ${stageName} failed.${deleted ? ` Deleted the empty ${branch}.` : ""}`);
+}
+
+/**
+ * Makes sure a failed Implementer's branch ends in its work-in-progress commit, adding an empty one when the Implementer
+ * had committed everything, so the next Run doesn't take the committed work for finished and skip the Implementer.
+ */
+async function markUnfinished(repoDir: string, branch: string, base: string, message: string): Promise<void> {
+  if (!(await git(repoDir, "branch", "--list", branch))) return;
+  if ((await git(repoDir, "rev-list", "--count", `${base}..${branch}`)) === "0") return;
+  if (UNFINISHED_IMPLEMENTER.test(await git(repoDir, "log", "-1", "--format=%s", branch))) return;
+  const commit = await git(repoDir, "commit-tree", `${branch}^{tree}`, "-p", branch, "-m", message);
+  await git(repoDir, "update-ref", `refs/heads/${branch}`, commit);
 }
 
 /** Pauses the Issue at the usage limit, so the next Run continues the session. */

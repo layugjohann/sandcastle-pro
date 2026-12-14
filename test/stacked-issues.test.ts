@@ -1103,6 +1103,33 @@ describe('Run stacking with "stack": "run"', () => {
     });
   });
 
+  it("keeps a Base Issue marked done but not yet Landed, and doesn't stack on it, when the Issue stacked on it is merged in a later Run", async () => {
+    const PR_1 = "https://github.com/owner/repo/pull/1";
+    const PR_2 = "https://github.com/owner/repo/pull/2";
+    write("01-first", "ready-for-agent");
+    write("02-second", "ready-for-agent");
+    commitAndPush();
+    await runWorkflow({ repoDir: repo.dir, agent: markerAgent(), publisher: fakePublisher({ pushFrom: repo.dir, states: ALL_OPEN }), config: runConfig(), count: 2, log });
+    expect(headerOf("02-second")).toMatch(/^Stacked on: issue\/01-first$/m);
+    mergeOnOrigin(origin, "main", "issue/01-first");
+    const states = { [PR_1]: "MERGED" as const, [PR_2]: "OPEN" as const };
+    await runWorkflow({ repoDir: repo.dir, agent: markerAgent(), publisher: fakePublisher({ pushFrom: repo.dir, states }), config: runConfig(), count: 1, log });
+    expect(statusOf("01-first")).toBe("done");
+    // The human merges 02 next, before Landing 01's `done` file, and writes a new Issue.
+    mergeOnOrigin(origin, "main", "issue/02-second");
+    write("03-third", "ready-for-agent");
+    output = [];
+    const publisher = fakePublisher({ pushFrom: repo.dir, states: { [PR_1]: "MERGED", [PR_2]: "MERGED" } });
+
+    const result = await runWorkflow({ repoDir: repo.dir, agent: markerAgent(), publisher, config: runConfig(), count: 1, log });
+
+    expect(statusOf("01-first")).toBe("done");
+    expect(statusOf("02-second")).toBe("done");
+    expect(result.issues.map((r) => [r.issue.id, r.outcome])).toEqual([["03", "awaiting-merge"]]);
+    expect(publisher.published.map((p) => [p.branch, p.base])).toEqual([["issue/03-third", "main"]]);
+    expect(output.join("\n")).not.toMatch(/Warning|Note/);
+  });
+
   it("never stacks on a top whose Pull Request was merged into its own Base Issue's branch", async () => {
     branchWithWork("01-first");
     branchWithWork("02-second", "issue/01-first");

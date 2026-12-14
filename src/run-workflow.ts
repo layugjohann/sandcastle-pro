@@ -345,9 +345,10 @@ interface DiscardedEdit {
  * the merge brings in each Issue's file as the Pull Request had it, whether or not the Issue's local branch still exists
  * and whatever the working copy's copy says. A merged Stacked Issue's branch also holds the Issue files of the Issues it
  * is stacked on, so the pull brings those in too. Each such file's local edit, which would make `git pull` refuse, is
- * discarded first; when it differs from the merged file, a note says the merged file replaced it. When the target
- * branch is not checked out, a discard fails or the pull fails, the files are put back as they were and a warning is
- * logged. Returns the Issues that caught up. Other files are never touched.
+ * discarded first, but only when the pull changes that file; when the edit differs from the merged file, a note says the
+ * merged file replaced it. When the target branch is not checked out, the fetch fails, a discard fails or the pull
+ * fails, the files are put back as they were and a warning is logged. Returns the Issues that caught up. Other files are
+ * never touched.
  */
 async function pullMergedIssueFiles(issues: readonly Issue[], context: IssueContext): Promise<Issue[]> {
   const { repoDir, targetBranch, log } = context;
@@ -355,20 +356,35 @@ async function pullMergedIssueFiles(issues: readonly Issue[], context: IssueCont
   const warn = (issue: Issue, file: string, reason: string) =>
     log(`Warning: Issue ${issue.id}'s Pull Request ${issue.pullRequest} is merged, but ${file} was left as it is and the Issue stays awaiting-merge: ${reason}`);
   const current = await git(repoDir, "branch", "--show-current");
+  if (current !== targetBranch) {
+    for (const issue of issues) {
+      warn(issue, relative(repoDir, issue.path), `the target branch ${targetBranch} is not checked out (the working copy is on ${current || "a detached HEAD"}).`);
+    }
+    return [];
+  }
+  // Only a file the pull changes has an edit it would refuse to overwrite. Any other local edit is kept, such as a
+  // Base Issue already marked `done` by an earlier Run but not yet Landed, which must not fall back to `awaiting-merge`.
+  let changedByPull: Set<string>;
+  try {
+    await git(repoDir, "fetch", "-q", "origin", targetBranch);
+    changedByPull = new Set((await git(repoDir, "diff", "--name-only", "HEAD", "FETCH_HEAD")).split("\n"));
+  } catch (error) {
+    for (const issue of issues) {
+      warn(issue, relative(repoDir, issue.path), `\`git fetch origin ${targetBranch}\` failed: ${gitErrorMessage(error)}`);
+    }
+    return [];
+  }
   const discarded: DiscardedEdit[] = [];
   const pulled: Issue[] = [];
   for (const issue of issues) {
     const file = relative(repoDir, issue.path);
-    if (current !== targetBranch) {
-      warn(issue, file, `the target branch ${targetBranch} is not checked out (the working copy is on ${current || "a detached HEAD"}).`);
-      continue;
-    }
-    // Its own file always; a Base Issue's file only when it has a local edit the pull would refuse to overwrite. A file
-    // an earlier Issue already discarded is skipped: the pull brings it in for both.
+    // Its own file and its Base Issues' files, each only when it has a local edit and the pull changes it. A file an
+    // earlier Issue already discarded is skipped: the pull brings it in for both.
     const already = new Set(discarded.map((edit) => edit.path));
-    const paths = already.has(issue.path) ? [] : [issue.path];
-    for (const path of await baseIssuePaths(issue, context)) {
-      if (!already.has(path) && (await git(repoDir, "status", "--porcelain", "--", relative(repoDir, path)))) paths.push(path);
+    const paths: string[] = [];
+    for (const path of [issue.path, ...(await baseIssuePaths(issue, context))]) {
+      const name = relative(repoDir, path);
+      if (!already.has(path) && changedByPull.has(name) && (await git(repoDir, "status", "--porcelain", "--", name))) paths.push(path);
     }
     const edits: DiscardedEdit[] = [];
     let discarding = file;

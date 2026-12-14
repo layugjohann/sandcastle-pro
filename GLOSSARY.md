@@ -68,6 +68,10 @@ _Avoid_: PR (in prose), merge request
 One invocation of the Preset, which takes Issues through implementation, Review Session, and Gate one at a time.
 _Avoid_: Job, loop, session
 
+**Land**:
+Commit and push the Issue files a Run marked `done`, on the target branch, after their Pull Requests are merged.
+_Avoid_: Sync, mark done
+
 **Pause**:
 The state of an Issue whose Run stopped because the usage limit was reached. It is resumed before any new Issue is picked.
 _Avoid_: Suspend, abort

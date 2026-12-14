@@ -1,6 +1,6 @@
 # 02: Agents leave browser checks to the human
 
-Status: awaiting-merge
+Status: done
 Pull Request: https://github.com/layugjohann/sandcastle-pro/pull/39
 Blocked by: None
 

@@ -1,6 +1,7 @@
 # 04: A Run doesn't re-implement finished work
 
-Status: in-progress
+Status: awaiting-merge
+Pull Request: https://github.com/layugjohann/sandcastle-pro/pull/41
 Blocked by: None
 
 Spec: `.scratch/smoother-afk-loop/spec.md` (user stories 41–42)
@@ -52,3 +53,5 @@ Usage: Implementer 102 input, 36,451 output, 120,504 cache creation, 4,164,332 c
 **Gate passed**: every command exited 0 (log: `.sandcastle/logs/gate-04-2026-12-14T14-57-49-395Z.log`).
 
 Usage: Body writer 2 input, 1,275 output, 35,129 cache creation, 12,015 cache read.
+
+**Pull Request opened**: https://github.com/layugjohann/sandcastle-pro/pull/41

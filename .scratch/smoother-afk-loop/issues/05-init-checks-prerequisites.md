@@ -1,6 +1,7 @@
 # 05: `init` checks prerequisites and ends with "Next steps"
 
-Status: in-progress
+Status: awaiting-merge
+Pull Request: https://github.com/layugjohann/sandcastle-pro/pull/42
 Blocked by: None
 
 Spec: `.scratch/smoother-afk-loop/spec.md` (user stories 3–7, 17, 18)
@@ -31,3 +32,5 @@ Usage: Implementer 40 input, 17,017 output, 63,920 cache creation, 1,158,031 cac
 **Gate passed**: every command exited 0 (log: `.sandcastle/logs/gate-05-2026-12-14T15-04-52-900Z.log`).
 
 Usage: Body writer 2 input, 1,434 output, 38,348 cache creation, 12,015 cache read.
+
+**Pull Request opened**: https://github.com/layugjohann/sandcastle-pro/pull/42

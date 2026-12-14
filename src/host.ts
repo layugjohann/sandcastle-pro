@@ -13,12 +13,14 @@ export interface Host {
   ghLoggedIn(): Promise<boolean>;
 }
 
-/** The real machine: runs `which` and `gh auth status`. */
+/** The real machine: runs `which` (`where` on Windows) and `gh auth status`. */
 export const systemHost: Host = {
   nodeVersion: () => process.versions.node,
   async commandPath(command) {
     try {
-      const path = (await exec("which", [command])).stdout.trim();
+      const lookup = process.platform === "win32" ? "where" : "which";
+      // `where` lists every match, one per line; the first is the one that runs.
+      const path = (await exec(lookup, [command])).stdout.split(/\r?\n/)[0]!.trim();
       return path === "" ? undefined : path;
     } catch {
       return undefined; // Not on PATH.

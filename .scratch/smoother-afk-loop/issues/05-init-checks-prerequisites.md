@@ -1,6 +1,6 @@
 # 05: `init` checks prerequisites and ends with "Next steps"
 
-Status: ready-for-agent
+Status: in-progress
 Blocked by: None
 
 Spec: `.scratch/smoother-afk-loop/spec.md` (user stories 3–7, 17, 18)
@@ -20,3 +20,14 @@ First, a prefactor: replace `initProject`'s `ghAuthenticated` dependency with on
 - [x] `npm run check` passes.
 
 ## Comments
+
+Usage: Implementer 40 input, 17,017 output, 63,920 cache creation, 1,158,031 cache read; Review Session 14 input, 3,913 output, 44,597 cache creation, 329,817 cache read.
+
+**Review Session: Non-critical Findings**
+
+- The token step only counts a credential in .sandcastle/.env (resolveAuth(repoDir, {})). A user with CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY in their shell, which Runs also accept, is still told to set up the token. The comment 'that is where Runs look first' explains why the shell variable would work too.
+- In setupLeft, the long inline check for whether the Project Coding Standards has any rules could be a small named helper, e.g. hasProjectRules.
+
+**Gate passed**: every command exited 0 (log: `.sandcastle/logs/gate-05-2026-12-14T15-04-52-900Z.log`).
+
+Usage: Body writer 2 input, 1,434 output, 38,348 cache creation, 12,015 cache read.

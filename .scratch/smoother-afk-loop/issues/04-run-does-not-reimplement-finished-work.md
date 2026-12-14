@@ -1,6 +1,6 @@
 # 04: A Run doesn't re-implement finished work
 
-Status: ready-for-agent
+Status: in-progress
 Blocked by: None
 
 Spec: `.scratch/smoother-afk-loop/spec.md` (user stories 41–42)
@@ -41,3 +41,14 @@ Spec: `.scratch/smoother-afk-loop/spec.md` (user stories 41–42)
 2. The Run drives the Implementer's iterations itself: each Implementer call is one Sandcastle iteration. The adapter reports whether the completion signal appeared anywhere in that iteration's stream, not only in the last `result` line. The Run starts another iteration only when it didn't, up to `maxIterations.implementer`, and sums the usage of every iteration it ran.
 
 **Usage.** Before this change the adapter already summed usage over every Sandcastle iteration, and reported "unknown" if any iteration had no `result` line. Now the Run sums the usage of every Implementer iteration it starts, with the same "unknown" rule (`sumUsage`, moved to `src/usage.ts`). When the Implementer is skipped, no Implementer usage is reported for that Issue.
+
+Usage: Implementer 102 input, 36,451 output, 120,504 cache creation, 4,164,332 cache read; Review Session 24 input, 10,056 output, 51,138 cache creation, 568,568 cache read.
+
+**Review Session: Non-critical Findings**
+
+- The `base` parameter of `implement` in src/run-workflow.ts is only used in a log message.
+- test/config.test.ts and test/pull-request.test.ts now always expect maxIterations 1 for the Implementer, so nothing checks that a configured maxIterations.implementer (e.g. 5) still limits the Run's iterations.
+
+**Gate passed**: every command exited 0 (log: `.sandcastle/logs/gate-04-2026-12-14T14-57-49-395Z.log`).
+
+Usage: Body writer 2 input, 1,275 output, 35,129 cache creation, 12,015 cache read.

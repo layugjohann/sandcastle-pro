@@ -1,6 +1,6 @@
 # 19: Review Sessions classify bugs as Critical
 
-Status: awaiting-merge
+Status: done
 Pull Request: https://github.com/layugjohann/sandcastle-pro/pull/37
 Blocked by: None
 

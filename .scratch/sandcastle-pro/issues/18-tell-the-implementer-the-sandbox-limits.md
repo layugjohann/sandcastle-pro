@@ -1,6 +1,6 @@
 # 18: Tell the Implementer what the sandbox blocks
 
-Status: awaiting-merge
+Status: done
 Pull Request: https://github.com/layugjohann/sandcastle-pro/pull/36
 Blocked by: None
 

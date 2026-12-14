@@ -26,7 +26,7 @@ describe("Project config", () => {
     await runWorkflow({ repoDir: repo.dir, agent, log });
 
     expect(agent.calls.map((c) => [c.stage, c.model, c.effort, c.maxIterations])).toEqual([
-      ["implementer", "claude-opus-5-5", "medium", 3],
+      ["implementer", "claude-opus-5-5", "medium", 1],
       ["review-session", "claude-opus-5-5", "medium", 1],
     ]);
     expect(existsSync(gateRan)).toBe(true);
@@ -48,7 +48,7 @@ describe("Project config", () => {
     await runWorkflow({ repoDir: repo.dir, agent, log });
 
     expect(agent.calls.map((c) => [c.stage, c.model, c.effort, c.maxIterations])).toEqual([
-      ["implementer", "claude-sonnet-5-5", "high", 5],
+      ["implementer", "claude-sonnet-5-5", "high", 1],
       ["review-session", "claude-sonnet-5-5", "high", 2],
     ]);
   });

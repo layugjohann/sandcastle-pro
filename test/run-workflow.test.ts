@@ -71,7 +71,8 @@ describe("Run Workflow", () => {
     expect(call.prompt).toContain("true\ntest -f feature.txt");
     expect(call.model).toBe("claude-opus-5-5");
     expect(call.effort).toBe("medium");
-    expect(call.maxIterations).toBe(3);
+    // The Run drives the Implementer's iterations itself, one Sandcastle iteration per call.
+    expect(call.maxIterations).toBe(1);
 
     expect(output.join("\n")).toContain("issue/02-later-work");
   });
@@ -908,5 +909,110 @@ describe("Pause and resume at the usage limit", () => {
     expect(statusOf(repo, "01-first.md")).toBe("paused");
     expect(header("01-first.md")).toContain("sess-broken");
     expect(header("01-first.md")).toMatch(/Review Session/);
+  });
+});
+
+describe("Finished work isn't re-implemented", () => {
+  let repo: TempRepo;
+  let output: string[];
+  const log = (line: string) => output.push(line);
+  const usage = { implementer: { inputTokens: 100, outputTokens: 50, cacheCreationTokens: 10, cacheReadTokens: 1000 } };
+
+  function withImplementerIterations(implementer: number) {
+    const config = configWithGate(["true"]);
+    return { ...config, maxIterations: { ...config.maxIterations, implementer } };
+  }
+
+  beforeEach(() => {
+    repo = createTempRepo();
+    output = [];
+    repo.write(`${ISSUES}/01-only.md`, issueFile({ title: "01: Only", status: "ready-for-agent" }));
+    repo.commitAll("add issue");
+  });
+  afterEach(() => repo.cleanup());
+
+  it("does not call the Implementer again once it reports completion, though more iterations are allowed", async () => {
+    const agent = fakeAgent(repo.dir);
+
+    const result = await runWorkflow({ repoDir: repo.dir, agent, config: withImplementerIterations(3), log });
+
+    expect(result.issues.map((r) => r.outcome)).toEqual(["awaiting-merge"]);
+    expect(agent.calls.map((c) => c.stage)).toEqual(["implementer", "review-session"]);
+  });
+
+  it("starts a fresh Implementer iteration with the same prompt only while the completion signal is missing, and sums their usage", async () => {
+    const agent = fakeAgent(repo.dir, { unfinished: 1, usage });
+
+    const result = await runWorkflow({ repoDir: repo.dir, agent, config: withImplementerIterations(3), log });
+
+    expect(result.issues.map((r) => r.outcome)).toEqual(["awaiting-merge"]);
+    expect(agent.calls.map((c) => [c.stage, c.resumeSession])).toEqual([
+      ["implementer", undefined],
+      ["implementer", undefined],
+      ["review-session", undefined],
+    ]);
+    expect(agent.calls[1]!.prompt).toBe(agent.calls[0]!.prompt);
+    expect(output.join("\n")).toContain("Issue 01: Usage: Implementer 200 input, 100 output, 20 cache creation, 2,000 cache read;");
+    expect(output.join("\n")).toMatch(/did not print the completion signal; starting iteration 2 of 3/);
+  });
+
+  it("stops at maxIterations.implementer when the completion signal never comes", async () => {
+    const agent = fakeAgent(repo.dir, { unfinished: 10 });
+
+    await runWorkflow({ repoDir: repo.dir, agent, config: withImplementerIterations(2), log });
+
+    expect(agent.calls.map((c) => c.stage)).toEqual(["implementer", "implementer", "review-session"]);
+    expect(output.join("\n")).toMatch(/did not print the completion signal in 2 iteration\(s\)/);
+  });
+
+  it("skips the Implementer and goes straight to the Review Session and Gate when a picked-again Issue's branch already has commits", async () => {
+    git(repo.dir, "branch", "issue/01-only");
+    git(repo.dir, "checkout", "-q", "issue/01-only");
+    repo.write("feature.txt", "implemented\n");
+    repo.commitAll("earlier Implementer: implement issue");
+    git(repo.dir, "checkout", "-q", "main");
+    const gateRan = join(repo.dir, "gate-ran");
+    const agent = fakeAgent(repo.dir);
+
+    const result = await runWorkflow({ repoDir: repo.dir, agent, config: configWithGate([`touch ${gateRan}`, "test -f feature.txt"]), log });
+
+    expect(result.issues.map((r) => r.outcome)).toEqual(["awaiting-merge"]);
+    expect(agent.calls.map((c) => c.stage)).toEqual(["review-session"]);
+    expect(existsSync(gateRan)).toBe(true);
+    expect(repo.read(`${ISSUES}/01-only.md`)).toMatch(/Implementer skipped.*1 commit ahead of main/);
+    expect(output.join("\n")).toMatch(/Issue 01: .*skips the Implementer/);
+    expect(result.issues[0]!.usage).not.toHaveProperty("implementer");
+  });
+
+  it("still runs the Implementer when the branch ends in the work in progress of a failed Implementer", async () => {
+    const failing = fakeAgent(repo.dir, { fail: { stage: "implementer", wip: { "half.txt": "half\n" } } });
+    await expect(runWorkflow({ repoDir: repo.dir, agent: failing, config: configWithGate(["true"]), log })).rejects.toThrow();
+    expect(statusOf(repo, "01-only.md")).toBe("ready-for-agent");
+    const agent = fakeAgent(repo.dir);
+
+    await runWorkflow({ repoDir: repo.dir, agent, config: configWithGate(["true"]), log });
+
+    expect(agent.calls.map((c) => c.stage)).toEqual(["implementer", "review-session"]);
+  });
+
+  it("still runs the Implementer when a failed Implementer had committed all its work without printing the completion signal", async () => {
+    const failing = fakeAgent(repo.dir, { fail: { stage: "implementer", committed: { "half.txt": "half\n" } } });
+    await expect(runWorkflow({ repoDir: repo.dir, agent: failing, config: configWithGate(["true"]), log })).rejects.toThrow();
+    expect(statusOf(repo, "01-only.md")).toBe("ready-for-agent");
+    const agent = fakeAgent(repo.dir);
+
+    await runWorkflow({ repoDir: repo.dir, agent, config: configWithGate(["true"]), log });
+
+    expect(agent.calls.map((c) => c.stage)).toEqual(["implementer", "review-session"]);
+  });
+
+  it("skips the Implementer when a failed Implementer had printed the completion signal before failing", async () => {
+    const failing = fakeAgent(repo.dir, { fail: { stage: "implementer", committed: { "feature.txt": "implemented\n" }, finished: true } });
+    await expect(runWorkflow({ repoDir: repo.dir, agent: failing, config: configWithGate(["true"]), log })).rejects.toThrow();
+    const agent = fakeAgent(repo.dir);
+
+    await runWorkflow({ repoDir: repo.dir, agent, config: configWithGate(["true"]), log });
+
+    expect(agent.calls.map((c) => c.stage)).toEqual(["review-session"]);
   });
 });

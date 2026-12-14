@@ -26,3 +26,18 @@ function formatStage(usage: TokenUsage | undefined): string {
 function formatTokens(tokens: number | undefined): string {
   return tokens === undefined ? "unknown" : tokens.toLocaleString("en-US");
 }
+
+/** The total across iterations, or undefined when there were none. */
+export function sumUsage(iterations: readonly TokenUsage[]): TokenUsage | undefined {
+  if (iterations.length === 0) return undefined;
+  const total = (pick: (u: TokenUsage) => number | undefined) => {
+    const values = iterations.map(pick);
+    return values.every((v) => v !== undefined) ? values.reduce((sum, v) => sum + v, 0) : undefined;
+  };
+  return {
+    inputTokens: total((u) => u.inputTokens) ?? 0,
+    outputTokens: total((u) => u.outputTokens) ?? 0,
+    cacheCreationTokens: total((u) => u.cacheCreationTokens),
+    cacheReadTokens: total((u) => u.cacheReadTokens),
+  };
+}

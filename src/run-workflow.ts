@@ -13,6 +13,7 @@ import { fenced } from "./markdown.js";
 import { buildBodyWriterPrompt, buildImplementerPrompt, buildResumePrompt, buildReviewPrompt } from "./prompt.js";
 import { createGitHubPublisher, type Publisher } from "./publisher.js";
 import { buildPullRequestBody, buildWrittenPullRequestBody, stackedOnText, truncateStart, type PullRequestBodyInput, type StackedOnBaseIssue } from "./pull-request-body.js";
+import { formatNextSteps, type StoppedIssue } from "./next-steps.js";
 import { formatUsage, type IssueUsage } from "./usage.js";
 
 const exec = promisify(execFile);
@@ -78,6 +79,8 @@ export type IssueResult =
 export interface RunResult {
   /** The Issues this Run processed, in order. Empty when none was ready. */
   issues: IssueResult[];
+  /** The Issues the Run's catch-up step marked `done` in the working copy, which the human Lands with `land-done`. */
+  done: Issue[];
 }
 
 /**
@@ -99,19 +102,47 @@ export async function runWorkflow(options: RunOptions): Promise<RunResult> {
   const store = options.store ?? createIssueStore(options.repoDir, { stack: config.stack });
   const publisher = options.publisher ?? createGitHubPublisher(options.repoDir);
   const context = { ...options, config, targetBranch, log, store, publisher };
-  const unstackable = await markMergedIssuesDone(context);
+  const caughtUp = await markMergedIssuesDone(context);
 
   const issues: IssueResult[] = [];
   try {
-    await runIssues(issues, count, context, unstackable);
+    await runIssues(issues, count, context, caughtUp.unstackable);
   } finally {
     // Printed even when an Issue throws, so the cost of the Issues already finished is not lost.
     if (issues.length > 0) {
       log(["Usage this Run:", ...issues.map((r) => `Issue ${r.issue.id}: ${formatUsage(r.usage)}`)].join("\n"));
     }
   }
-  return { issues };
+  const stopped: StoppedIssue[] = [
+    ...caughtUp.stranded.map((issue) => ({ issue, status: "ready-for-human" as const })),
+    ...issues.flatMap((r) => {
+      const status = STOPPED_STATUS[r.outcome];
+      return status ? [{ issue: r.issue, status }] : [];
+    }),
+  ];
+  log(
+    formatNextSteps({
+      done: caughtUp.done,
+      awaitingMerge: await store.awaitingMerge(),
+      stopped,
+      stack: config.stack,
+      pullRequest: config.pullRequest,
+      targetBranch,
+    }),
+  );
+  return { issues, done: caughtUp.done };
 }
+
+/** The status each outcome that stops an Issue leaves it in. */
+const STOPPED_STATUS: Record<IssueResult["outcome"], StoppedIssue["status"] | undefined> = {
+  "awaiting-merge": undefined,
+  "spec-disagreement": "needs-info",
+  "gate-failed": "ready-for-human",
+  "critical-unfixed": "ready-for-human",
+  paused: "paused",
+  "base-missing": "ready-for-human",
+  "base-moved": "ready-for-human",
+};
 
 /**
  * Processes ready Issues one after another, pushing each result onto `issues` as it finishes. Never starts an Issue
@@ -181,6 +212,13 @@ function blockedLines(blocked: readonly BlockedIssue[]): string[] {
 /** The branches of `awaiting-merge` Issues a new Issue must not be stacked on, each with its Issue and why. */
 type Unstackable = Map<string, { issue: Issue; reason: string }>;
 
+/** What the catch-up step did: the Issues it marked `done` or sent to `ready-for-human`, and the branches not to stack on. */
+interface CaughtUp {
+  done: Issue[];
+  stranded: Issue[];
+  unstackable: Unstackable;
+}
+
 type IssueContext = Omit<RunOptions, "config" | "count" | "log" | "store" | "targetBranch" | "publisher"> & {
   config: Config;
   targetBranch: string;
@@ -198,10 +236,11 @@ type IssueContext = Omit<RunOptions, "config" | "count" | "log" | "store" | "tar
  *
  * Every state is read before anything is moved, so the outcome does not depend on the order Issues are visited in.
  *
- * Returns the Issues left `awaiting-merge` whose Pull Request is merged, or whose state can't be read: no Issue may be
- * stacked on them, since their branch is not unmerged work the Run can build on.
+ * Returns the Issues it marked `done` or sent to `ready-for-human`, and the Issues left `awaiting-merge` whose Pull
+ * Request is merged, or whose state can't be read: no Issue may be stacked on them, since their branch is not unmerged
+ * work the Run can build on.
  */
-async function markMergedIssuesDone(context: IssueContext): Promise<Unstackable> {
+async function markMergedIssuesDone(context: IssueContext): Promise<CaughtUp> {
   const { repoDir, targetBranch, store, log, publisher, config } = context;
   /** Issues whose work is on the target branch: `pull` still needs its file caught up, `ready` does not. */
   const merged = { pull: [] as Issue[], ready: [] as Issue[] };
@@ -261,7 +300,7 @@ async function markMergedIssuesDone(context: IssueContext): Promise<Unstackable>
     log(`Issue ${issue.id} is wontfix: its Pull Request ${issue.pullRequest} was closed without being merged.`);
   }
   for (const { issue, closedIssue } of stranded) await sendToHuman(issue, closedIssue, context);
-  return unstackable;
+  return { done: [...merged.ready, ...caughtUp], stranded: stranded.map((s) => s.issue), unstackable };
 }
 
 /** Statuses an Issue above a closed Issue keeps: finished, or already with the human. */

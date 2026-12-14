@@ -1,11 +1,12 @@
 import { chmodSync, existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { loadCodingStandards, PERSONAL_CODING_STANDARDS, PROJECT_CODING_STANDARDS, runWorkflow } from "../src/index.js";
+import { type Agent, type Config, type DeleteHeadBranches, type StackMode, loadCodingStandards, PERSONAL_CODING_STANDARDS, PROJECT_CODING_STANDARDS, runWorkflow } from "../src/index.js";
 import {
   configWithGate,
   createTempRepo,
   fakeAgent,
+  fakePublisher,
   git,
   issueFile,
   useTempHome,
@@ -1014,5 +1015,81 @@ describe("Finished work isn't re-implemented", () => {
     await runWorkflow({ repoDir: repo.dir, agent, config: configWithGate(["true"]), log });
 
     expect(agent.calls.map((c) => c.stage)).toEqual(["review-session"]);
+  });
+});
+
+describe("The delete-head-branches warning", () => {
+  let repo: TempRepo;
+  let output: string[];
+  const log = (line: string) => output.push(line);
+
+  beforeEach(() => {
+    repo = createTempRepo();
+    output = [];
+    repo.write(".scratch/feature/spec.md", "# Spec: feature\n\nSpec body.\n");
+    repo.write(`${ISSUES}/01-first.md`, issueFile({ title: "01: First", status: "ready-for-agent" }));
+    repo.commitAll("add issues");
+  });
+  afterEach(() => repo.cleanup());
+
+  function config(stack: StackMode): Config {
+    return { ...configWithGate(["true"]), pullRequest: true, stack };
+  }
+
+  /** Runs one Issue, returning the Publisher and how many log lines there were when the Implementer started. */
+  async function run(stack: StackMode, setting: DeleteHeadBranches) {
+    const publisher = fakePublisher({ deletesHeadBranches: setting });
+    const inner = fakeAgent(repo.dir);
+    let linesAtFirstCall: number | undefined;
+    const agent: Agent = {
+      run(call) {
+        linesAtFirstCall ??= output.length;
+        return inner.run(call);
+      },
+    };
+    const result = await runWorkflow({ repoDir: repo.dir, agent, publisher, config: config(stack), log });
+    return { publisher, result, linesAtFirstCall };
+  }
+
+  const warnings = () => output.filter((line) => line.includes("Automatically delete head branches"));
+
+  it.each([true, "run"] as const)("with stack %s and the setting off, warns before any Issue is built, then carries on", async (stack) => {
+    const { publisher, result, linesAtFirstCall } = await run(stack, "off");
+
+    expect(publisher.deleteHeadBranchesReads).toBe(1);
+    expect(warnings()).toHaveLength(1);
+    const warning = warnings()[0]!;
+    expect(warning).toMatch(/off/);
+    expect(warning).toContain("Settings → General → Pull Requests");
+    expect(output.indexOf(warning)).toBeLessThan(linesAtFirstCall!);
+    expect(result.issues.map((r) => r.outcome)).toEqual(["awaiting-merge"]);
+  });
+
+  it("with stacking on and the setting on, says nothing about it", async () => {
+    const { publisher, result } = await run("run", "on");
+
+    expect(publisher.deleteHeadBranchesReads).toBe(1);
+    expect(warnings()).toEqual([]);
+    expect(result.issues.map((r) => r.outcome)).toEqual(["awaiting-merge"]);
+  });
+
+  it("with stacking on and the setting unknown, logs that it couldn't check, then carries on", async () => {
+    const { publisher, result, linesAtFirstCall } = await run(true, "unknown");
+
+    expect(publisher.deleteHeadBranchesReads).toBe(1);
+    expect(warnings()).toHaveLength(1);
+    const warning = warnings()[0]!;
+    expect(warning).toMatch(/couldn't check/);
+    expect(warning).toContain("Settings → General → Pull Requests");
+    expect(output.indexOf(warning)).toBeLessThan(linesAtFirstCall!);
+    expect(result.issues.map((r) => r.outcome)).toEqual(["awaiting-merge"]);
+  });
+
+  it("with stack false, never reads the setting", async () => {
+    const { publisher, result } = await run(false, "off");
+
+    expect(publisher.deleteHeadBranchesReads).toBe(0);
+    expect(warnings()).toEqual([]);
+    expect(result.issues.map((r) => r.outcome)).toEqual(["awaiting-merge"]);
   });
 });

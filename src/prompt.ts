@@ -46,14 +46,16 @@ export interface ReviewContext {
 
 /**
  * The native sandbox's write limits, which agents otherwise discover by failing: a literal `/tmp` path is blocked,
- * and agents then fell back to probe scripts inside the repo, where they risk being committed.
+ * and agents then fell back to probe scripts inside the repo, where they risk being committed. Browsers can't launch
+ * either (the Seatbelt profile allows only a fixed list of Mach-port lookups), and agents spent many calls trying.
  */
 const SANDBOX_SECTION = `## Sandbox
 
 You run in a sandbox that blocks writes outside the worktree and a private temp directory.
 Put scratch files (notes, probe scripts, logs) under \`$TMPDIR\`.
 Never write to a literal \`/tmp\` path: the sandbox blocks it.
-Never put scratch files inside the repo, not even in \`tests/\`.`;
+Never put scratch files inside the repo, not even in \`tests/\`.
+Browsers can't launch here, so leave screenshots and visual checks to the human, and say so in your final comment.`;
 
 const SEVERITY_DEFINITION = `## Critical vs. Non-critical
 

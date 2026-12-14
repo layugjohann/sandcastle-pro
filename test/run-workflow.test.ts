@@ -116,7 +116,7 @@ describe("Run Workflow", () => {
     expect(statusOf(repo, "01-only.md")).toBe("awaiting-merge");
   });
 
-  it("tells both stages where scratch files go under the native sandbox, and neither under Docker", async () => {
+  it("tells both stages where scratch files go and to leave browser checks to the human under the native sandbox, and neither under Docker", async () => {
     for (const sandbox of ["native", "docker"] as const) {
       const file = `01-${sandbox}.md`;
       repo.write(`${ISSUES}/${file}`, issueFile({ title: `01: ${sandbox}`, status: "ready-for-agent" }));
@@ -130,8 +130,11 @@ describe("Run Workflow", () => {
         if (sandbox === "native") {
           expect(prompt).toMatch(/^## Sandbox$/m);
           expect(prompt).toContain("$TMPDIR");
+          expect(prompt).toMatch(/browsers can't launch/i);
+          expect(prompt).toMatch(/visual checks to the human.*say so/i);
         } else {
           expect(prompt).not.toMatch(/^## Sandbox$/m);
+          expect(prompt).not.toMatch(/browser/i);
         }
       }
       // Out of the way, so the next sandbox's Run picks its own Issue.

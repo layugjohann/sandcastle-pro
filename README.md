@@ -166,7 +166,7 @@ The full format, including `Spec:`, `Model:` and the lines a Run adds, is in [do
 
 ### Optional helper: `land-done`
 
-Step 3 as one command. Save this as an executable script on your `PATH`, for example `~/.local/bin/land-done`, and make it executable with `chmod +x`. It must run on the default branch. It commits and pushes only the changed Issue files whose status is `done`, and leaves everything else uncommitted.
+Step 3 as one command. Save this as an executable script on your `PATH`, for example `~/.local/bin/land-done`, and make it executable with `chmod +x`. It must run on the default branch. It commits and pushes only the changed Issue files whose status is `done`, and leaves everything else uncommitted. If `git push` is rejected because the remote moved on, for example because you merged Pull Requests after the Run, it keeps the commit and tells you to run `git pull --rebase`, then `git push`. It never pulls or rebases on its own.
 
 ```sh
 #!/bin/sh
@@ -178,13 +178,25 @@ default=${default:-main}
 [ "$branch" = "$default" ] || { echo "land-done: on '$branch', not '$default'." >&2; exit 1; }
 
 files=$(git diff --name-only -- .scratch | grep '\.md$' \
-  | while read -r f; do grep -qE '^\**Status\**:\**[[:space:]]*done\b' "$f" && echo "$f"; done)
+  | while read -r f; do
+      if grep -qE '^\**Status\**:\**[[:space:]]*done\b' "$f"; then echo "$f"; fi
+    done)
 [ -n "$files" ] || { echo "land-done: no done Issues to commit."; exit 0; }
 
 numbers=$(echo "$files" | sed -E 's|.*/([0-9]+)-[^/]*$|\1|' | paste -sd ',' - | sed 's/,/, /g')
+case "$numbers" in
+  *,*) message="Mark Issues $numbers as done" ;;
+  *) message="Mark Issue $numbers as done" ;;
+esac
 echo "$files" | while read -r f; do git add -- "$f"; done
-git commit -m "Mark Issues $numbers as done"
-git push
+git commit -q -m "$message"
+echo "land-done: committed \"$message\"."
+if ! git push -q; then
+  echo "land-done: the commit was made, but git push failed." >&2
+  echo "land-done: if the remote moved on, run 'git pull --rebase', then 'git push'." >&2
+  exit 1
+fi
+echo "land-done: pushed to '$default'."
 ```
 
 In Claude Code, run it with `! land-done`.

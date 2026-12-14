@@ -1,6 +1,6 @@
 # 03: The catch-up step detects merged Issues, and a Run never stacks on a merged branch
 
-Status: ready-for-agent
+Status: in-progress
 Blocked by: None
 
 Spec: `.scratch/smoother-afk-loop/spec.md` (user stories 35–38)
@@ -30,3 +30,14 @@ Spec: `.scratch/smoother-afk-loop/spec.md` (user stories 35–38)
 - **Why the Run stacked on 04.** `stackState` in `src/issue-store.ts` picks the top of the Stack from the Issue files only: any `awaiting-merge` Issue that nothing is stacked on. A merged Issue that catch-up failed to move, or one whose Pull Request state couldn't be read, therefore stays a candidate top. The Run's only guard is the local-branch check, which doesn't see a merged Pull Request or a deleted remote branch.
 
 **Fix.** For a Pull Request GitHub reports as merged into the target branch, catch-up no longer compares the file with the branch. It fetches the target branch, discards the local edits to the Issue's file and its Base Issues' files that the pull changes, runs `git pull --ff-only`, and marks the Issue `done`. A local edit the pull doesn't change is kept, so a Base Issue an earlier Run marked `done`, not yet Landed, stays `done` and can't become the top of the Stack. When the discarded edit differs from the merged file, it logs a note saying the merged file replaced it. Other files are never touched. If the fetch or pull fails, or the target branch isn't checked out, the files are put back and the Issue stays `awaiting-merge` with a warning, as before. The Run also records each `awaiting-merge` Issue whose Pull Request is merged, closed or unreadable, and never starts a new Issue stacked on it. Instead it warns, naming the Issue and the reason.
+
+Usage: Implementer unknown; Review Session 24 input, 13,451 output, 66,033 cache creation, 720,312 cache read.
+
+**Review Session: Non-critical Findings**
+
+- The 'fix the branch by hand on origin' helper is duplicated in test/pull-request.test.ts (fixBranchOnOrigin) and test/stacked-issues.test.ts (fixFirstOnOrigin); it could be shared, as mergeOnOrigin nearly is.
+- markMergedIssuesDone uses caughtUp.includes(issue) inside a loop over merged.pull to find the Issues that didn't catch up; a Set, or a filter of merged.pull, would be simpler.
+
+**Gate passed**: every command exited 0 (log: `.sandcastle/logs/gate-03-2026-12-14T14-32-11-853Z.log`).
+
+Usage: Body writer 2 input, 1,345 output, 37,251 cache creation, 12,015 cache read.

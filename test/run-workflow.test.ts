@@ -994,4 +994,25 @@ describe("Finished work isn't re-implemented", () => {
 
     expect(agent.calls.map((c) => c.stage)).toEqual(["implementer", "review-session"]);
   });
+
+  it("still runs the Implementer when a failed Implementer had committed all its work without printing the completion signal", async () => {
+    const failing = fakeAgent(repo.dir, { fail: { stage: "implementer", committed: { "half.txt": "half\n" } } });
+    await expect(runWorkflow({ repoDir: repo.dir, agent: failing, config: configWithGate(["true"]), log })).rejects.toThrow();
+    expect(statusOf(repo, "01-only.md")).toBe("ready-for-agent");
+    const agent = fakeAgent(repo.dir);
+
+    await runWorkflow({ repoDir: repo.dir, agent, config: configWithGate(["true"]), log });
+
+    expect(agent.calls.map((c) => c.stage)).toEqual(["implementer", "review-session"]);
+  });
+
+  it("skips the Implementer when a failed Implementer had printed the completion signal before failing", async () => {
+    const failing = fakeAgent(repo.dir, { fail: { stage: "implementer", committed: { "feature.txt": "implemented\n" }, finished: true } });
+    await expect(runWorkflow({ repoDir: repo.dir, agent: failing, config: configWithGate(["true"]), log })).rejects.toThrow();
+    const agent = fakeAgent(repo.dir);
+
+    await runWorkflow({ repoDir: repo.dir, agent, config: configWithGate(["true"]), log });
+
+    expect(agent.calls.map((c) => c.stage)).toEqual(["review-session"]);
+  });
 });

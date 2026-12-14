@@ -129,8 +129,11 @@ export function fakeAgent(
      * iteration commits `unfinished-<n>.txt`. None by default.
      */
     unfinished?: number;
-    /** A fresh call to this stage throws, leaving `wip` uncommitted; `sessionId` makes it resumable. */
-    fail?: { stage: Stage; sessionId?: string; wip?: Record<string, string> };
+    /**
+     * A fresh call to this stage throws, leaving `wip` uncommitted; `sessionId` makes it resumable. `committed` is
+     * work the call commits before it throws, and `finished` says it printed the completion signal first.
+     */
+    fail?: { stage: Stage; sessionId?: string; wip?: Record<string, string>; committed?: Record<string, string>; finished?: boolean };
   } = {},
 ): FakeAgent {
   const calls: AgentCall[] = [];
@@ -147,8 +150,9 @@ export function fakeAgent(
         return { kind: "limit-reached", sessionId: opts.limit.sessionId, usage };
       }
       if (opts.fail?.stage === call.stage && fresh) {
+        if (opts.fail.committed) commitOnBranch(repoDir, call.branch, opts.fail.committed, "fake agent: committed before failing");
         leaveWorkInProgress(repoDir, call.branch, opts.fail.wip ?? {});
-        throw new AgentCallError("fake agent: sandbox error", opts.fail.sessionId);
+        throw new AgentCallError("fake agent: sandbox error", opts.fail.sessionId, { finished: opts.fail.finished });
       }
       if (call.stage === "implementer") {
         const iteration = calls.filter((c) => c.stage === "implementer" && c.branch === call.branch).length;

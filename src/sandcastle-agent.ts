@@ -58,7 +58,7 @@ export function createSandcastleAgent({ repoDir, sandbox, auth }: SandcastleAgen
         const sessionId = session();
         const resumable = sessionId !== undefined && (await provider.sessionStorage?.existsOnHost(repoDir, sessionId));
         const message = error instanceof Error ? error.message : String(error);
-        throw new AgentCallError(message, resumable ? sessionId : undefined, { cause: error });
+        throw new AgentCallError(message, resumable ? sessionId : undefined, { cause: error, finished: watch.signaled });
       }
       // One result line per iteration; a missing one would make the total too low, so it is reported as unknown.
       const usage = watch.results.length === result.iterations.length ? sumUsage(watch.results) : undefined;

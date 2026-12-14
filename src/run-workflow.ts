@@ -868,10 +868,24 @@ async function recoverFromFailure(issue: Issue, stage: PausableStage, error: unk
     log(`Issue ${issue.id} is paused: the ${stageName} failed and the next Run resumes its session.`);
     return;
   }
-  await commitWorkInProgress(repoDir, branch, `WIP: ${stageName} failed (sandcastle-pro)`);
+  const wip = `WIP: ${stageName} failed (sandcastle-pro)`;
+  await commitWorkInProgress(repoDir, branch, wip);
+  if (stage === "implementer" && !(error instanceof AgentCallError && error.finished)) await markUnfinished(repoDir, branch, baseOf(issue, targetBranch), wip);
   await store.transition(issue, "ready-for-agent");
   const deleted = await deleteBranchIfEmpty(repoDir, branch, baseOf(issue, targetBranch));
   log(`Issue ${issue.id} is back to ready-for-agent: the ${stageName} failed.${deleted ? ` Deleted the empty ${branch}.` : ""}`);
+}
+
+/**
+ * Makes sure a failed Implementer's branch ends in its work-in-progress commit, adding an empty one when the Implementer
+ * had committed everything, so the next Run doesn't take the committed work for finished and skip the Implementer.
+ */
+async function markUnfinished(repoDir: string, branch: string, base: string, message: string): Promise<void> {
+  if (!(await git(repoDir, "branch", "--list", branch))) return;
+  if ((await git(repoDir, "rev-list", "--count", `${base}..${branch}`)) === "0") return;
+  if (UNFINISHED_IMPLEMENTER.test(await git(repoDir, "log", "-1", "--format=%s", branch))) return;
+  const commit = await git(repoDir, "commit-tree", `${branch}^{tree}`, "-p", branch, "-m", message);
+  await git(repoDir, "update-ref", `refs/heads/${branch}`, commit);
 }
 
 /** Pauses the Issue at the usage limit, so the next Run continues the session. */

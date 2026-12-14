@@ -37,6 +37,7 @@ Spec: `.scratch/smoother-afk-loop/spec.md` (user stories 41–42)
 **Fix.** Both causes are closed off:
 
 1. When a fresh start (not a resume) finds commits on the Issue's branch ahead of its base, the Run skips the Implementer, says so in the log and on the Issue, and goes straight to the Review Session and the Gate. The exception is a branch whose tip is the Run's own "WIP: Implementer failed" commit, since that work is known to be unfinished.
+   Review Session fix: an Implementer call can also fail after committing everything, leaving nothing for that WIP commit. Unless it printed the completion signal before failing, the Run now adds an empty "WIP: Implementer failed" commit, so its partial work isn't taken for finished.
 2. The Run drives the Implementer's iterations itself: each Implementer call is one Sandcastle iteration. The adapter reports whether the completion signal appeared anywhere in that iteration's stream, not only in the last `result` line. The Run starts another iteration only when it didn't, up to `maxIterations.implementer`, and sums the usage of every iteration it ran.
 
 **Usage.** Before this change the adapter already summed usage over every Sandcastle iteration, and reported "unknown" if any iteration had no `result` line. Now the Run sums the usage of every Implementer iteration it starts, with the same "unknown" rule (`sumUsage`, moved to `src/usage.ts`). When the Implementer is skipped, no Implementer usage is reported for that Issue.

@@ -82,15 +82,18 @@ export interface Agent {
 
 /**
  * Thrown by an Agent whose call failed for a reason other than the usage limit.
- * `sessionId` is set only when that session can be resumed.
+ * `sessionId` is set only when that session can be resumed. `finished` is set when the Implementer printed the
+ * completion signal before the call failed, so its committed work counts as finished.
  */
 export class AgentCallError extends Error {
+  readonly finished: boolean;
   constructor(
     message: string,
     readonly sessionId?: string,
-    options?: ErrorOptions,
+    options?: ErrorOptions & { finished?: boolean },
   ) {
     super(message, options);
     this.name = "AgentCallError";
+    this.finished = options?.finished ?? false;
   }
 }

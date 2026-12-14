@@ -417,8 +417,8 @@ describe("Next steps at the end of a Run", () => {
 
     expect(nextSteps().split("\n")).toEqual([
       "Next steps:",
-      "- First run `land-done` to Land Issues 01, 02, which this Run marked done.",
       "- Nothing to do.",
+      "- Run `land-done` to Land Issues 01, 02, which this Run marked done.",
     ]);
   });
 

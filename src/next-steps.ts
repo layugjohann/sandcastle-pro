@@ -29,15 +29,15 @@ const WHAT_TO_DO: Record<StoppedIssue["status"], string> = {
 export function formatNextSteps(input: NextStepsInput): string {
   const { done, stopped, stack, pullRequest, targetBranch } = input;
   const lines = ["Next steps:"];
-  if (done.length > 0) {
-    const which = done.length === 1 ? `Issue ${done[0]!.id}` : `Issues ${done.map((i) => i.id).join(", ")}`;
-    lines.push(`- First run \`land-done\` to Land ${which}, which this Run marked done.`);
-  }
+  const which = done.length === 1 ? `Issue ${done[0]!.id}` : `Issues ${done.map((i) => i.id).join(", ")}`;
   const toMerge = stack ? bottomUp(input.awaitingMerge) : byIssueOrder(input.awaitingMerge);
   if (toMerge.length === 0 && stopped.length === 0) {
+    // A Run that only caught up: nothing to merge or unblock, but the last batch may still need Landing.
     lines.push("- Nothing to do.");
+    if (done.length > 0) lines.push(`- Run \`land-done\` to Land ${which}, which this Run marked done.`);
     return lines.join("\n");
   }
+  if (done.length > 0) lines.push(`- First run \`land-done\` to Land ${which}, which this Run marked done.`);
   if (toMerge.length > 0) {
     const what = pullRequest ? "Pull Requests" : `branches into ${targetBranch}`;
     lines.push(stack ? `- Merge these ${what} from the bottom up, with merge commits:` : `- Merge these ${what}:`);

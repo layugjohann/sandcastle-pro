@@ -1,6 +1,7 @@
 # 03: The catch-up step detects merged Issues, and a Run never stacks on a merged branch
 
-Status: in-progress
+Status: awaiting-merge
+Pull Request: https://github.com/layugjohann/sandcastle-pro/pull/40
 Blocked by: None
 
 Spec: `.scratch/smoother-afk-loop/spec.md` (user stories 35–38)
@@ -41,3 +42,5 @@ Usage: Implementer unknown; Review Session 24 input, 13,451 output, 66,033 cache
 **Gate passed**: every command exited 0 (log: `.sandcastle/logs/gate-03-2026-12-14T14-32-11-853Z.log`).
 
 Usage: Body writer 2 input, 1,345 output, 37,251 cache creation, 12,015 cache read.
+
+**Pull Request opened**: https://github.com/layugjohann/sandcastle-pro/pull/40

@@ -14,6 +14,7 @@ import { claudeCode, run, type AgentProvider, type SandboxProvider } from "@ai-h
 import { AgentCallError, SEVERITIES, type Agent, type AgentCall, type AgentResult, type Finding, type Review, type Severity, type TokenUsage } from "./agent.js";
 import type { Auth } from "./auth.js";
 import { CONFIG_FILE, isObject, type SandboxChoice } from "./config.js";
+import { sumUsage } from "./usage.js";
 
 /** Sandcastle's default completion signal: the agent prints it to end the iteration loop early. */
 const COMPLETION_SIGNAL = "<promise>COMPLETE</promise>";
@@ -68,7 +69,8 @@ export function createSandcastleAgent({ repoDir, sandbox, auth }: SandcastleAgen
         if (!sessionId) throw new AgentCallError(`Claude hit the usage limit in the ${call.stage} but reported no session to resume.`);
         return { kind: "limit-reached", sessionId, usage };
       }
-      if (call.stage === "implementer") return { kind: "completed", usage };
+      // Sandcastle checks only the last `result` line, so a later turn without the signal would hide it.
+      if (call.stage === "implementer") return { kind: "completed", usage, finished: watch.signaled || result.completionSignal !== undefined };
       if (call.stage === "body-writer") return { kind: "completed", usage, body: parseBody(result.stdout) };
       return { kind: "completed", usage, review: parseReview(result.stdout) };
     },
@@ -80,17 +82,24 @@ interface StreamWatch {
   /** The last session id Claude reported in this call. */
   sessionId?: string;
   limitHit: boolean;
+  /** Whether Claude printed the completion signal anywhere in its stream. */
+  signaled: boolean;
+  /** The end of the text seen so far, so a signal split across two events is still found. */
+  tail: string;
   /** The session total from each result line Claude printed: one per iteration. */
   results: TokenUsage[];
 }
 
 /**
- * Wraps the provider's stream parser for one call: remembers the session id, and turns a usage-limit
- * error into the completion signal so Sandcastle ends the call cleanly. Other errors pass through.
+ * Wraps the provider's stream parser for one call: remembers the session id and whether Claude printed the
+ * completion signal, and turns a usage-limit error into the completion signal so Sandcastle ends the call
+ * cleanly. Other errors pass through.
  */
 function watchStream(provider: AgentProvider): StreamWatch {
   const watch: StreamWatch = {
     limitHit: false,
+    signaled: false,
+    tail: "",
     results: [],
     provider: {
       ...provider,
@@ -99,6 +108,11 @@ function watchStream(provider: AgentProvider): StreamWatch {
         if (usage) watch.results.push(usage);
         return provider.parseStreamLine(line).map((event) => {
           if (event.type === "session_id") watch.sessionId = event.sessionId;
+          if (event.type === "text" || event.type === "result") {
+            const seen = watch.tail + (event.type === "text" ? event.text : event.result);
+            if (seen.includes(COMPLETION_SIGNAL)) watch.signaled = true;
+            watch.tail = seen.slice(-COMPLETION_SIGNAL.length);
+          }
           if (event.type !== "error" || !isUsageLimitMessage(event.message)) return event;
           watch.limitHit = true;
           return { type: "text", text: `\n${COMPLETION_SIGNAL}\n` };
@@ -219,21 +233,6 @@ export function resultUsage(line: string): TokenUsage | undefined {
     outputTokens: output,
     cacheCreationTokens: count(u.cache_creation_input_tokens),
     cacheReadTokens: count(u.cache_read_input_tokens),
-  };
-}
-
-/** The total across iterations, or undefined when there were none. */
-function sumUsage(iterations: readonly TokenUsage[]): TokenUsage | undefined {
-  if (iterations.length === 0) return undefined;
-  const total = (pick: (u: TokenUsage) => number | undefined) => {
-    const values = iterations.map(pick);
-    return values.every((v) => v !== undefined) ? values.reduce((sum, v) => sum + v, 0) : undefined;
-  };
-  return {
-    inputTokens: total((u) => u.inputTokens) ?? 0,
-    outputTokens: total((u) => u.outputTokens) ?? 0,
-    cacheCreationTokens: total((u) => u.cacheCreationTokens),
-    cacheReadTokens: total((u) => u.cacheReadTokens),
   };
 }
 

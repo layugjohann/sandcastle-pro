@@ -20,12 +20,12 @@ Spec: `.scratch/smoother-afk-loop/spec.md` (user stories 41–42)
 - `maxIterations.implementer` defaults to 3, and the Preset passes `<promise>COMPLETE</promise>` to Sandcastle as the completion signal.
 - **Probable cause, to confirm:** these are three iterations of one Implementer call. Every session printed the completion signal, but Sandcastle didn't stop the loop. Check how the signal is matched: in the final message or the stream, the exact text, and whether a session resumed for iterations 2 and 3 changes what is checked. Also check whether usage is summed across iterations.
 
-- [ ] The cause is written under `## Comments` before the fix.
-- [ ] When the Implementer prints the completion signal, no further Implementer iteration starts for that Issue.
-- [ ] Implementer usage reported for an Issue covers every iteration it ran. If it already does, say so in `## Comments`.
-- [ ] If the cause turns out to be "the Issue was picked again", not iterations: when an Issue's branch already has commits ahead of its base, the Run skips the Implementer and goes straight to the Review Session and the Gate.
-- [ ] A regression test, using the fake agent in the existing Run tests, shows the Implementer isn't called again after it reports completion.
-- [ ] `npm run check` passes.
+- [x] The cause is written under `## Comments` before the fix.
+- [x] When the Implementer prints the completion signal, no further Implementer iteration starts for that Issue.
+- [x] Implementer usage reported for an Issue covers every iteration it ran. If it already does, say so in `## Comments`.
+- [x] If the cause turns out to be "the Issue was picked again", not iterations: when an Issue's branch already has commits ahead of its base, the Run skips the Implementer and goes straight to the Review Session and the Gate.
+- [x] A regression test, using the fake agent in the existing Run tests, shows the Implementer isn't called again after it reports completion.
+- [x] `npm run check` passes.
 
 ## Comments
 **Diagnosis (cause, before the fix).** The sandbox can't read discovered-ai-tool's logs, so this is checked against the code, Sandcastle 0.14.0's source and a reproduction with a fake `claude`. Two causes fit, and the evidence points to the second.
@@ -38,3 +38,5 @@ Spec: `.scratch/smoother-afk-loop/spec.md` (user stories 41–42)
 
 1. When a fresh start (not a resume) finds commits on the Issue's branch ahead of its base, the Run skips the Implementer, says so in the log and on the Issue, and goes straight to the Review Session and the Gate. The exception is a branch whose tip is the Run's own "WIP: Implementer failed" commit, since that work is known to be unfinished.
 2. The Run drives the Implementer's iterations itself: each Implementer call is one Sandcastle iteration. The adapter reports whether the completion signal appeared anywhere in that iteration's stream, not only in the last `result` line. The Run starts another iteration only when it didn't, up to `maxIterations.implementer`, and sums the usage of every iteration it ran.
+
+**Usage.** Before this change the adapter already summed usage over every Sandcastle iteration, and reported "unknown" if any iteration had no `result` line. Now the Run sums the usage of every Implementer iteration it starts, with the same "unknown" rule (`sumUsage`, moved to `src/usage.ts`). When the Implementer is skipped, no Implementer usage is reported for that Issue.

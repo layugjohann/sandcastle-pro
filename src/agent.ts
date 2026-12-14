@@ -27,6 +27,7 @@ export interface AgentCall {
   effort: Effort;
   /** The branch the agent commits to. It already exists when the agent is called. */
   branch: string;
+  /** Always 1 for the Implementer: the Run drives its iterations itself (see `finished`). */
   maxIterations: number;
   /** A session id to continue instead of starting fresh. */
   resumeSession?: string;
@@ -67,6 +68,11 @@ export type AgentResult =
       review?: Review;
       /** Present for the body writer: the Pull Request body it wrote. */
       body?: string;
+      /**
+       * Present for the Implementer: whether it printed the completion signal anywhere in this iteration.
+       * The Run starts another Implementer iteration only when it did not.
+       */
+      finished?: boolean;
     }
   | { kind: "limit-reached"; sessionId: string; usage?: TokenUsage };
 

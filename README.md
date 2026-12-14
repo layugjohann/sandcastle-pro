@@ -86,7 +86,7 @@ A Run:
 
 1. **Catches up.** If any Pull Requests were merged into the target branch, it pulls the target branch and marks their Issues `done`. GitHub's merged state decides this, even when the Issue's branch was deleted or its Issue file was edited. The merged Issue file replaces local edits to it, and no other file is touched. A Run never stacks a new Issue on an Issue whose Pull Request is merged, or whose state it can't read. It warns instead.
 2. **Picks Issues.** It resumes a `paused` Issue first, then picks the lowest-numbered `ready-for-agent` Issue whose blockers are done.
-3. **Builds each Issue** on branch `issue/NN-slug`: Implementer, Review Session, then the Gate.
+3. **Builds each Issue** on branch `issue/NN-slug`: Implementer, Review Session, then the Gate. The Implementer stops as soon as it prints the completion signal. If a newly started Issue's branch already has commits, for example because the Issue was set back to `ready-for-agent`, the Run skips the Implementer and goes straight to the Review Session and the Gate.
 4. **Finishes each Issue.** If the Gate passes, the Issue becomes `awaiting-merge`, and with `pullRequest` on, the branch is pushed and a Pull Request opened. If the Gate fails or a Critical Finding stays unfixed, the Issue becomes `ready-for-human` and the Run stops. At the usage limit, the Issue becomes `paused` and the Run stops.
 
 Run it from the target branch (usually `main`), with a clean working tree. It exits with code 1 when an Issue failed the Gate or kept an unfixed Critical Finding. It prints the token usage per Issue at the end.
@@ -100,7 +100,7 @@ Run it from the target branch (usually `main`), with a clean working tree. It ex
 | `gate` | (required) | Gate commands, run in order on the Issue's branch. All must pass. |
 | `model` | `claude-opus-5-5` | Model for the Implementer and Review Session. An Issue's `Model:` line overrides it. |
 | `effort` | `medium` | Reasoning effort. |
-| `maxIterations.implementer` | `3` | Most iterations the Implementer gets per Issue. |
+| `maxIterations.implementer` | `3` | Most iterations the Implementer gets per Issue. A new iteration starts only when the last one ended without printing the completion signal. |
 | `maxIterations.reviewSession` | `1` | Most iterations the Review Session gets per Issue. |
 | `sandbox` | `native` | `native` or `docker`. |
 | `pullRequest` | `false` | Push each Issue that passes the Gate, and open a Pull Request for it. |

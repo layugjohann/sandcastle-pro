@@ -89,7 +89,7 @@ describe("Publishing a Pull Request", () => {
     await runWorkflow({ repoDir: repo.dir, agent, publisher: fakePublisher(), config: withPullRequests([`touch ${gateRan}`]), log });
 
     expect(agent.calls.map((c) => [c.stage, c.model, c.effort, c.maxIterations])).toEqual([
-      ["implementer", "claude-opus-5-5", "medium", 3],
+      ["implementer", "claude-opus-5-5", "medium", 1],
       ["review-session", "claude-opus-5-5", "medium", 1],
       ["body-writer", "claude-sonnet-5-5", "low", 1],
     ]);

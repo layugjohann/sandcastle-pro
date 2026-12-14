@@ -108,6 +108,12 @@ Run it from the target branch (usually `main`), with a clean working tree. It ex
 | `bodyWriter.effort` | `low` | Its reasoning effort. |
 | `stack` | `false` | `false`, `true` or `"run"`: build Issues on top of unmerged work (see [Stacking](#stacking)). `"run"` is recommended. `true` and `"run"` need `pullRequest`. |
 
+### Screenshots and visual checks
+
+Browsers can't launch in the native sandbox on macOS: Sandcastle's Seatbelt profile allows only a fixed list of Mach-port lookups, and Chromium, Firefox and WebKit all need more. The Implementer and Review Session are told this, so they leave screenshots and visual checks to you and say so in their comments.
+
+The Gate runs on the host, not in the sandbox (see [ADR 0002](docs/adr/0002-sandbox-implements-and-reviews-only.md)), so browsers work there. To get screenshots automatically, add a screenshot command to your `gate`, for example a Playwright script that saves images and fails on a broken page. Or put the visual checks in their own `ready-for-human` Issue.
+
 ## Issues
 
 Issues are markdown files in your repo. Plan them in a normal Claude Code session, and let a Run implement them.

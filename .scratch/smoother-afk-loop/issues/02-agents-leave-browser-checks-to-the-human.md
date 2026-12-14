@@ -1,6 +1,6 @@
 # 02: Agents leave browser checks to the human
 
-Status: ready-for-agent
+Status: in-progress
 Blocked by: None
 
 Spec: `.scratch/smoother-afk-loop/spec.md` (user stories 43–45)
@@ -16,3 +16,13 @@ Tell the agents so they stop trying. Give projects a way to get screenshots anyw
 - [x] `npm run check` passes.
 
 ## Comments
+
+Usage: Implementer 28 input, 4,106 output, 52,108 cache creation, 452,324 cache read; Review Session 8 input, 1,339 output, 21,698 cache creation, 108,424 cache read.
+
+**Review Session: Non-critical Findings**
+
+- The README's new 'Screenshots and visual checks' subsection sits under the Config section, after the config table, though it's about how the sandbox and Gate behave rather than a config key. It might read better as its own section, or next to the AFK loop / Gate material when the README is restructured (Issue on README structure).
+
+**Gate passed**: every command exited 0 (log: `.sandcastle/logs/gate-02-2026-12-14T14-06-54-181Z.log`).
+
+Usage: Body writer 2 input, 953 output, 21,051 cache creation, 12,015 cache read.

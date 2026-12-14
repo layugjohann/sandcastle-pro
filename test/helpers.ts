@@ -10,6 +10,7 @@ import {
   type AgentCall,
   type AgentResult,
   type Config,
+  type DeleteHeadBranches,
   type Publisher,
   type PullRequestStatus,
   type PullRequestRequest,
@@ -196,13 +197,15 @@ export interface FakePublisher extends Publisher {
   /** Every branch pushed, by `publish` or `push`, in order. */
   pushes: string[];
   stateLookups: string[];
+  /** How many times `deletesHeadBranches` was called. */
+  deleteHeadBranchesReads: number;
 }
 
 /**
  * A scripted Publisher that never calls `gh`, and pushes for real only when `pushFrom` names a repo with an `origin`.
  * Each published Pull Request gets the next number; `fail` makes publishing throw, and `failPush` makes `push` throw.
  * `states` maps a URL to the state GitHub reports, with the base branch `main` unless a status names another; a URL
- * not in it makes the lookup throw.
+ * not in it makes the lookup throw. `deletesHeadBranches` reports the repo's setting, `on` unless given.
  */
 export function fakePublisher(
   opts: {
@@ -210,6 +213,7 @@ export function fakePublisher(
     failPush?: string;
     pushFrom?: string;
     states?: Record<string, PullRequestState | PullRequestStatus>;
+    deletesHeadBranches?: DeleteHeadBranches;
   } = {},
 ): FakePublisher {
   const published: PullRequestRequest[] = [];
@@ -223,6 +227,11 @@ export function fakePublisher(
     published,
     pushes,
     stateLookups,
+    deleteHeadBranchesReads: 0,
+    async deletesHeadBranches() {
+      this.deleteHeadBranchesReads++;
+      return opts.deletesHeadBranches ?? "on";
+    },
     async publish(request) {
       if (opts.fail) throw new Error(opts.fail);
       pushBranch(request.branch);

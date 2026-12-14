@@ -98,6 +98,7 @@ export async function runWorkflow(options: RunOptions): Promise<RunResult> {
   const config = options.config ?? (await loadConfig(options.repoDir));
   const store = options.store ?? createIssueStore(options.repoDir, { stack: config.stack });
   const publisher = options.publisher ?? createGitHubPublisher(options.repoDir);
+  if (config.stack !== false) await warnIfHeadBranchesKept(publisher, log);
   const context = { ...options, config, targetBranch, log, store, publisher };
   const unstackable = await markMergedIssuesDone(context);
 
@@ -111,6 +112,23 @@ export async function runWorkflow(options: RunOptions): Promise<RunResult> {
     }
   }
   return { issues };
+}
+
+const DELETE_HEAD_BRANCHES_SETTING = `"Automatically delete head branches" (Settings → General → Pull Requests)`;
+
+/**
+ * With stacking on, merging the bottom Pull Request must delete its branch so GitHub retargets the next one onto the
+ * target branch. Only reads the setting: changing it is left to `init`, with the user's OK.
+ */
+async function warnIfHeadBranchesKept(publisher: Publisher, log: (line: string) => void): Promise<void> {
+  const setting = await publisher.deletesHeadBranches();
+  if (setting === "off") {
+    log(
+      `Warning: the repo's ${DELETE_HEAD_BRANCHES_SETTING} setting is off. With stacking on, merging the bottom Pull Request leaves the next one targeting a merged branch, so its merge never reaches the target branch. Turn the setting on before merging.`,
+    );
+  } else if (setting === "unknown") {
+    log(`Warning: couldn't check the repo's ${DELETE_HEAD_BRANCHES_SETTING} setting. With stacking on, turn it on before merging.`);
+  }
 }
 
 /**

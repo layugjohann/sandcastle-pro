@@ -15,3 +15,4 @@ export { createGitHubPublisher, type Publisher, type PullRequestRequest, type Pu
 export { buildPullRequestBody, buildWrittenPullRequestBody, type PullRequestBodyInput, type StackedOnBaseIssue } from "./pull-request-body.js";
 export type { IssueUsage } from "./usage.js";
 export { initProject, type InitOptions } from "./init.js";
+export { systemHost, type Host } from "./host.js";

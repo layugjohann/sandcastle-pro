@@ -1,6 +1,6 @@
 # 03: The catch-up step detects merged Issues, and a Run never stacks on a merged branch
 
-Status: awaiting-merge
+Status: done
 Pull Request: https://github.com/layugjohann/sandcastle-pro/pull/40
 Blocked by: None
 

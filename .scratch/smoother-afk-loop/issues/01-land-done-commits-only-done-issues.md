@@ -1,6 +1,6 @@
 # 01: `land-done` commits only `done` Issues, and the README script is tested
 
-Status: awaiting-merge
+Status: done
 Pull Request: https://github.com/layugjohann/sandcastle-pro/pull/38
 Blocked by: None
 

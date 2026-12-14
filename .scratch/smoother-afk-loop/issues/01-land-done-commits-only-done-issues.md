@@ -13,12 +13,12 @@ Spec: `.scratch/smoother-afk-loop/spec.md` (user stories 46–50)
 
 **Fix.** Make the loop body succeed when a file doesn't match (`if grep -q …; then echo "$f"; fi`). Check the rest of the script for the same pattern under `set -e`. For example, `git diff | grep '\.md$'` exits 1 when no `.md` file changed. It sits inside a pipeline whose last command is the loop, so it's probably fine, but confirm it.
 
-- [ ] With `done` Issues sorting before non-`done` ones, only the `done` Issue files are committed and pushed, and the others stay uncommitted.
-- [ ] One `done` Issue gives the commit message "Mark Issue NN as done". Several give "Mark Issues NN, MM as done".
-- [ ] No `done` Issues: prints "land-done: no done Issues to commit." and exits 0.
-- [ ] Not on the default branch: exits 1 with its existing message.
-- [ ] When `git push` is rejected because the remote moved on (for example, you merged Pull Requests after the Run), the script says the commit was made and prints the recovery: `git pull --rebase`, then `git push`. It never pulls or rebases on its own.
-- [ ] A new test extracts the script from the README, so the documented script and the tested one can't drift apart. It runs the script in a temp repo with a local bare `origin` and covers every case above.
-- [ ] `npm run check` passes.
+- [x] With `done` Issues sorting before non-`done` ones, only the `done` Issue files are committed and pushed, and the others stay uncommitted.
+- [x] One `done` Issue gives the commit message "Mark Issue NN as done". Several give "Mark Issues NN, MM as done".
+- [x] No `done` Issues: prints "land-done: no done Issues to commit." and exits 0.
+- [x] Not on the default branch: exits 1 with its existing message.
+- [x] When `git push` is rejected because the remote moved on (for example, you merged Pull Requests after the Run), the script says the commit was made and prints the recovery: `git pull --rebase`, then `git push`. It never pulls or rebases on its own.
+- [x] A new test extracts the script from the README, so the documented script and the tested one can't drift apart. It runs the script in a temp repo with a local bare `origin` and covers every case above.
+- [x] `npm run check` passes.
 
 ## Comments

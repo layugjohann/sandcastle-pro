@@ -84,7 +84,7 @@ Then:
 
 A Run:
 
-1. **Catches up.** If any Pull Requests were merged into the target branch, it pulls the target branch and marks their Issues `done`.
+1. **Catches up.** If any Pull Requests were merged into the target branch, it pulls the target branch and marks their Issues `done`. GitHub's merged state decides this, even when the Issue's branch was deleted or its Issue file was edited. The merged Issue file replaces local edits to it, and no other file is touched. A Run never stacks a new Issue on an Issue whose Pull Request is merged, or whose state it can't read. It warns instead.
 2. **Picks Issues.** It resumes a `paused` Issue first, then picks the lowest-numbered `ready-for-agent` Issue whose blockers are done.
 3. **Builds each Issue** on branch `issue/NN-slug`: Implementer, Review Session, then the Gate.
 4. **Finishes each Issue.** If the Gate passes, the Issue becomes `awaiting-merge`, and with `pullRequest` on, the branch is pushed and a Pull Request opened. If the Gate fails or a Critical Finding stays unfixed, the Issue becomes `ready-for-human` and the Run stops. At the usage limit, the Issue becomes `paused` and the Run stops.

@@ -9,14 +9,14 @@ Spec: `.scratch/smoother-afk-loop/spec.md` (user stories 3–7, 17, 18)
 
 First, a prefactor: replace `initProject`'s `ghAuthenticated` dependency with one injected host dependency. It covers everything `init` asks of the machine: the Node version, the path of `git` on `PATH`, and whether `gh` is logged in. Later Issues extend it with GitHub's delete-head-branches setting (07) and `claude setup-token` (10). Production uses real commands, and tests pass a fake.
 
-- [ ] `initProject` takes a single host dependency in place of `ghAuthenticated`, and the existing `init` tests use a fake host.
-- [ ] `init` reports a Node version below 20, with the fix.
-- [ ] On macOS, `init` reports when `git` on `PATH` is `/usr/bin/git`, with the fix: `brew install git`, then check with `which git`.
-- [ ] When `origin` is on GitHub, `init` reports a missing or logged-out `gh`, with the fix: install it, or run `gh auth login`.
-- [ ] Failed checks never stop `init`: it still writes its files.
-- [ ] `init` ends with a numbered "Next steps" list containing only what's left: each unresolved check, putting the token in `.sandcastle/.env`, adding rules to `.sandcastle/CODING_STANDARDS.md`, writing the first Issues, and installing `land-done` (link to the README section).
-- [ ] With `--non-interactive`, the checks and the "Next steps" list still print, and nothing is asked.
-- [ ] Tests cover each check failing, all checks passing, and the list leaving out what's already done.
-- [ ] `npm run check` passes.
+- [x] `initProject` takes a single host dependency in place of `ghAuthenticated`, and the existing `init` tests use a fake host.
+- [x] `init` reports a Node version below 20, with the fix.
+- [x] On macOS, `init` reports when `git` on `PATH` is `/usr/bin/git`, with the fix: `brew install git`, then check with `which git`.
+- [x] When `origin` is on GitHub, `init` reports a missing or logged-out `gh`, with the fix: install it, or run `gh auth login`.
+- [x] Failed checks never stop `init`: it still writes its files.
+- [x] `init` ends with a numbered "Next steps" list containing only what's left: each unresolved check, putting the token in `.sandcastle/.env`, adding rules to `.sandcastle/CODING_STANDARDS.md`, writing the first Issues, and installing `land-done` (link to the README section).
+- [x] With `--non-interactive`, the checks and the "Next steps" list still print, and nothing is asked.
+- [x] Tests cover each check failing, all checks passing, and the list leaving out what's already done.
+- [x] `npm run check` passes.
 
 ## Comments

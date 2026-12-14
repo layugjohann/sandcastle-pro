@@ -1,13 +1,14 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { appendFile, mkdir, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
-import { API_KEY, ENV_FILE, OAUTH_TOKEN } from "./auth.js";
-import { PROJECT_CODING_STANDARDS } from "./coding-standards.js";
+import { API_KEY, ENV_FILE, OAUTH_TOKEN, resolveAuth } from "./auth.js";
+import { loadCodingStandards, PROJECT_CODING_STANDARDS } from "./coding-standards.js";
 import { CONFIG_FILE, DEFAULT_CONFIG, isGate, type SandboxChoice } from "./config.js";
 import { readOptional } from "./files.js";
 import { detectGate } from "./gate-detection.js";
+import { systemHost, type Host } from "./host.js";
 
 export interface InitOptions {
   repoDir: string;
@@ -22,8 +23,8 @@ export interface InitOptions {
    * confirmed or edited interactively; when omitted, they are used as detected.
    */
   ask?: (question: string) => Promise<string>;
-  /** Whether `gh auth status` succeeds. Defaults to running it. Asked only when `origin` is on GitHub. */
-  ghAuthenticated?: () => Promise<boolean>;
+  /** The machine `init` checks: Node version, `git` and `gh`. Defaults to the real one. */
+  host?: Host;
   log?: (line: string) => void;
 }
 
@@ -39,7 +40,7 @@ export async function initProject({
   sandbox,
   platform = process.platform,
   ask,
-  ghAuthenticated = ghAuthStatus,
+  host = systemHost,
   log = console.log,
 }: InitOptions): Promise<void> {
   const native = NATIVE_SANDBOXES[platform];
@@ -49,13 +50,17 @@ export async function initProject({
   }
   if (sandbox === "native" && !native) throw new Error(`No native sandbox for ${platform}. Use --sandbox docker.`);
 
+  const onGitHub = await originOnGitHub(repoDir);
+  const checks = await checkPrerequisites(host, { platform, sandbox, onGitHub });
+  reportChecks(checks, log);
+
   // An existing config is kept, so there is nothing to detect or ask.
   const configExists = existsSync(join(repoDir, CONFIG_FILE));
   let pullRequest = false;
   if (!configExists) {
     gate ??= await chooseGate(await detectGate(repoDir), ask, log);
     // Offered only where publishing can work; elsewhere the setting stays off without a word.
-    if (await canPublish(repoDir, ghAuthenticated)) pullRequest = await choosePullRequest(ask, log);
+    if (onGitHub && checks.ghLoggedIn) pullRequest = await choosePullRequest(ask, log);
     const config = {
       gate,
       model: DEFAULT_CONFIG.model,
@@ -84,16 +89,133 @@ export async function initProject({
     log(`Kept the Gate and sandbox in the existing ${CONFIG_FILE}; edit it to change them.`);
   }
   log("");
-  log("Next:");
-  log(`  1. Run \`claude setup-token\` and put the token in ${ENV_FILE} as ${OAUTH_TOKEN}=...`);
-  log(`     (see ${ENV_EXAMPLE_FILE}; set ${API_KEY} there instead to bill the API).`);
-  log(`  2. Add rules for this codebase to ${PROJECT_CODING_STANDARDS}.`);
-  log("  3. Write Issues under .scratch/<feature>/issues/, then run `npx sandcastle-pro run`.");
-  if (sandbox === "native" && platform === "darwin") {
-    log("");
-    log("Note: Seatbelt can't run Apple's /usr/bin/git (its xcrun shim is blocked). Put another git first in PATH,");
-    log("      e.g. Homebrew's: `brew install git`; check with `which git`.");
+  const steps = [...checks.failed.map((check) => check.fix), ...(await setupLeft(repoDir, host))];
+  if (steps.length === 0) {
+    log("Next steps: nothing left to set up. Run `npx sandcastle-pro run`.");
+    return;
   }
+  log("Next steps:");
+  steps.forEach((step, i) => log(`  ${i + 1}. ${step}`));
+}
+
+/** A prerequisite the machine lacks: what is wrong, and how to fix it. */
+interface FailedCheck {
+  problem: string;
+  fix: string;
+}
+
+interface Checks {
+  failed: FailedCheck[];
+  /** What passed, to name when nothing failed. */
+  passed: string[];
+  /** Whether `gh` is installed and logged in; false when `origin` isn't on GitHub, since it isn't checked then. */
+  ghLoggedIn: boolean;
+}
+
+const MIN_NODE_MAJOR = 20;
+
+/** Checks the machine for what Runs need. Never throws: each failure is returned with its fix. */
+async function checkPrerequisites(
+  host: Host,
+  { platform, sandbox, onGitHub }: { platform: NodeJS.Platform; sandbox: SandboxChoice; onGitHub: boolean },
+): Promise<Checks> {
+  const checks: Checks = { failed: [], passed: [], ghLoggedIn: false };
+
+  const node = host.nodeVersion().replace(/^v/, "");
+  if (Number.parseInt(node, 10) >= MIN_NODE_MAJOR) checks.passed.push(`Node ${node}`);
+  else {
+    checks.failed.push({
+      problem: `Node ${node} is too old: Runs need Node ${MIN_NODE_MAJOR} or later.`,
+      fix: `Install Node ${MIN_NODE_MAJOR} or later (from https://nodejs.org or your version manager), then check with \`node --version\`.`,
+    });
+  }
+
+  // Only Seatbelt blocks Apple's git, whose xcrun shim it can't run.
+  if (platform === "darwin" && sandbox === "native") {
+    const git = await host.commandPath("git");
+    if (git === "/usr/bin/git") {
+      checks.failed.push({
+        problem: "git on your PATH is Apple's /usr/bin/git, which the Seatbelt sandbox blocks.",
+        fix: "Run `brew install git`, then check with `which git` that it no longer prints /usr/bin/git.",
+      });
+    } else if (git !== undefined) checks.passed.push(`git at ${git}`);
+  }
+
+  if (onGitHub) {
+    if ((await host.commandPath("gh")) === undefined) {
+      checks.failed.push({
+        problem: "origin is on GitHub, but gh (the GitHub CLI) is not installed.",
+        fix: "Install gh from https://cli.github.com/, then run `gh auth login`.",
+      });
+    } else if (!(await host.ghLoggedIn())) {
+      checks.failed.push({ problem: "origin is on GitHub, but gh is not logged in.", fix: "Run `gh auth login`." });
+    } else {
+      checks.ghLoggedIn = true;
+      checks.passed.push("gh logged in");
+    }
+  }
+  return checks;
+}
+
+function reportChecks({ failed, passed }: Checks, log: (line: string) => void): void {
+  if (failed.length === 0) {
+    log(`Checks passed: ${passed.join(", ")}.`);
+  } else {
+    log("Checks:");
+    for (const { problem, fix } of failed) {
+      log(`  ✗ ${problem}`);
+      log(`    Fix: ${fix}`);
+    }
+    log("init still writes its files; fix these afterwards, no need to run init again.");
+  }
+  log("");
+}
+
+const LAND_DONE_DOCS = "https://github.com/layugjohann/sandcastle-pro#optional-helper-land-done";
+
+/** The setup steps the user still has to do in this project, in the order to do them. */
+async function setupLeft(repoDir: string, host: Host): Promise<string[]> {
+  const steps: string[] = [];
+  if (!hasCredential(repoDir)) {
+    steps.push(
+      `Run \`claude setup-token\` and put the token in ${ENV_FILE} as ${OAUTH_TOKEN}=... ` +
+        `(see ${ENV_EXAMPLE_FILE}; set ${API_KEY} there instead to bill the API).`,
+    );
+  }
+  const project = (await loadCodingStandards(repoDir)).find((layer) => layer.name === "Project");
+  const hasRules = project !== undefined && (project.mustRules.length > 0 || project.rules.split("\n").some((line) => /^\s*[^#\s]/.test(line)));
+  if (!hasRules) {
+    steps.push(`Add rules for this codebase to ${PROJECT_CODING_STANDARDS}.`);
+  }
+  if (!(await hasIssues(repoDir))) {
+    steps.push(`Write your first Issues under .scratch/<feature>/issues/ (format: ${ISSUE_FORMAT_DOC}), then run \`npx sandcastle-pro run\`.`);
+  }
+  if ((await host.commandPath("land-done")) === undefined) {
+    steps.push(`Install \`land-done\` on your PATH, to Land done Issues with one command: ${LAND_DONE_DOCS}`);
+  }
+  return steps;
+}
+
+/** Whether the env file holds a token or API key. Only the file counts, since that is where Runs look first. */
+function hasCredential(repoDir: string): boolean {
+  try {
+    resolveAuth(repoDir, {});
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether any `.scratch/<feature>/issues/*.md` file exists. */
+async function hasIssues(repoDir: string): Promise<boolean> {
+  const scratch = join(repoDir, ".scratch");
+  if (!existsSync(scratch)) return false;
+  for (const feature of await readdir(scratch, { withFileTypes: true })) {
+    if (!feature.isDirectory()) continue;
+    const issues = join(scratch, feature.name, "issues");
+    if (existsSync(issues) && (await readdir(issues)).some((name) => name.endsWith(".md"))) return true;
+  }
+  return false;
 }
 
 /**
@@ -126,23 +248,13 @@ async function chooseGate(detected: string[], ask: InitOptions["ask"], log: (lin
   }
 }
 
-/** Whether Runs could publish Pull Requests here: `origin` is on GitHub, which `git push` uses, and `gh` is logged in. */
-async function canPublish(repoDir: string, ghAuthenticated: () => Promise<boolean>): Promise<boolean> {
-  let origin: string;
+/** Whether `origin` is on GitHub, which `git push` uses. False outside a git repo or without `origin`. */
+async function originOnGitHub(repoDir: string): Promise<boolean> {
   try {
-    origin = (await exec("git", ["remote", "get-url", "origin"], { cwd: repoDir })).stdout.trim();
+    const origin = (await exec("git", ["remote", "get-url", "origin"], { cwd: repoDir })).stdout.trim();
+    return /github\.com[:/]/i.test(origin);
   } catch {
-    return false; // Not a git repo, or no `origin`.
-  }
-  return /github\.com[:/]/i.test(origin) && (await ghAuthenticated());
-}
-
-async function ghAuthStatus(): Promise<boolean> {
-  try {
-    await exec("gh", ["auth", "status"]);
-    return true;
-  } catch {
-    return false; // `gh` is missing or not logged in.
+    return false;
   }
 }
 

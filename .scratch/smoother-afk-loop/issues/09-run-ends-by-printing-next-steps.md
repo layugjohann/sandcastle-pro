@@ -1,6 +1,7 @@
 # 09: A Run ends by printing next steps
 
-Status: in-progress
+Status: awaiting-merge
+Pull Request: https://github.com/layugjohann/sandcastle-pro/pull/44
 Blocked by: None
 
 Spec: `.scratch/smoother-afk-loop/spec.md` (user stories 29–34)
@@ -31,3 +32,5 @@ Usage: Implementer 44 input, 17,008 output, 92,525 cache creation, 1,147,936 cac
 **Gate passed**: every command exited 0 (log: `.sandcastle/logs/gate-09-2026-12-14T19-04-20-344Z.log`).
 
 Usage: Body writer 2 input, 1,331 output, 30,488 cache creation, 12,015 cache read.
+
+**Pull Request opened**: https://github.com/layugjohann/sandcastle-pro/pull/44

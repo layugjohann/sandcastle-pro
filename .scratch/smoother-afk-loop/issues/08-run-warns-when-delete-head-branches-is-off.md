@@ -1,6 +1,7 @@
 # 08: A Run warns when delete-head-branches is off
 
-Status: in-progress
+Status: awaiting-merge
+Pull Request: https://github.com/layugjohann/sandcastle-pro/pull/43
 Blocked by: None
 
 Spec: `.scratch/smoother-afk-loop/spec.md` (user stories 39–40)
@@ -28,3 +29,5 @@ Usage: Implementer 32 input, 6,922 output, 59,140 cache creation, 532,652 cache 
 Usage: Body writer 2 input, 1,201 output, 25,907 cache creation, 12,015 cache read.
 
 **Body writer**: The body writer did not write this body, because it returned no body. This is the plain body the host builds.
+
+**Pull Request opened**: https://github.com/layugjohann/sandcastle-pro/pull/43

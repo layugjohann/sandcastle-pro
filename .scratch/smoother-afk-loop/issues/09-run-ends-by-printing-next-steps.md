@@ -1,6 +1,6 @@
 # 09: A Run ends by printing next steps
 
-Status: ready-for-agent
+Status: in-progress
 Blocked by: None
 
 Spec: `.scratch/smoother-afk-loop/spec.md` (user stories 29–34)
@@ -18,3 +18,16 @@ Spec: `.scratch/smoother-afk-loop/spec.md` (user stories 29–34)
 - [x] `npm run check` passes.
 
 ## Comments
+
+Usage: Implementer 44 input, 17,008 output, 92,525 cache creation, 1,147,936 cache read; Review Session 10 input, 4,093 output, 38,468 cache creation, 190,122 cache read.
+
+**Review Session: Non-critical Findings**
+
+- An Issue left awaiting-merge because its Pull Request is already merged (into its Base Issue's branch, or merged when the catch-up could not pull it) is still listed under 'Merge these Pull Requests', which tells the human to merge an already-merged Pull Request. The Run warns about it just above, and the Issue asks for every awaiting-merge Issue to be listed, but the list could leave out or annotate the Issues in `unstackable`.
+- src/next-steps.ts: `which` is computed even when `done` is empty, producing an unused 'Issues ' string; build it only where it is used.
+- When no Issue is ready, the Run logs 'No Issue is ready for an agent. Nothing to do.' and then the Next steps block repeats '- Nothing to do.'; the duplication could be avoided.
+- src/index.ts exports formatNextSteps, NextStepsInput and StoppedIssue as public API though only runWorkflow uses them; exporting them widens the package surface without a caller.
+
+**Gate passed**: every command exited 0 (log: `.sandcastle/logs/gate-09-2026-12-14T19-04-20-344Z.log`).
+
+Usage: Body writer 2 input, 1,331 output, 30,488 cache creation, 12,015 cache read.

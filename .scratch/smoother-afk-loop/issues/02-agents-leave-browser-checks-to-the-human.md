@@ -1,6 +1,7 @@
 # 02: Agents leave browser checks to the human
 
-Status: in-progress
+Status: awaiting-merge
+Pull Request: https://github.com/layugjohann/sandcastle-pro/pull/39
 Blocked by: None
 
 Spec: `.scratch/smoother-afk-loop/spec.md` (user stories 43–45)
@@ -26,3 +27,5 @@ Usage: Implementer 28 input, 4,106 output, 52,108 cache creation, 452,324 cache 
 **Gate passed**: every command exited 0 (log: `.sandcastle/logs/gate-02-2026-12-14T14-06-54-181Z.log`).
 
 Usage: Body writer 2 input, 953 output, 21,051 cache creation, 12,015 cache read.
+
+**Pull Request opened**: https://github.com/layugjohann/sandcastle-pro/pull/39

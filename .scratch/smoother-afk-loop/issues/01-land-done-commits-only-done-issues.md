@@ -1,6 +1,7 @@
 # 01: `land-done` commits only `done` Issues, and the README script is tested
 
-Status: in-progress
+Status: awaiting-merge
+Pull Request: https://github.com/layugjohann/sandcastle-pro/pull/38
 Blocked by: None
 
 Spec: `.scratch/smoother-afk-loop/spec.md` (user stories 46–50)
@@ -33,3 +34,5 @@ Usage: Implementer 24 input, 6,494 output, 30,940 cache creation, 421,008 cache 
 **Gate passed**: every command exited 0 (log: `.sandcastle/logs/gate-01-2026-12-14T14-01-33-606Z.log`).
 
 Usage: Body writer 2 input, 1,183 output, 24,247 cache creation, 12,015 cache read.
+
+**Pull Request opened**: https://github.com/layugjohann/sandcastle-pro/pull/38

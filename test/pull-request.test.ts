@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -383,6 +383,26 @@ describe("The Issue file on the Pull Request", () => {
     }
   }
 
+  /** Fixes the Issue's branch on `origin` by hand, as the human did for Issue 08: `main` merged in, a code fix and an Issue-file edit. */
+  function fixBranchOnOrigin(): void {
+    const clone = mkdtempSync(join(tmpdir(), "sandcastle-pro-clone-"));
+    try {
+      git(clone, "clone", "-q", origin, ".");
+      git(clone, "config", "user.email", "test@example.com");
+      git(clone, "config", "user.name", "Test");
+      git(clone, "config", "commit.gpgsign", "false");
+      git(clone, "checkout", "-q", "issue/01-first");
+      git(clone, "merge", "-q", "--no-ff", "-m", "Merge main", "origin/main");
+      writeFileSync(join(clone, "fix.txt"), "fixed by hand\n");
+      writeFileSync(join(clone, FILE), `${readFileSync(join(clone, FILE), "utf8")}\nFIXED BY HAND\n`);
+      git(clone, "add", "-A");
+      git(clone, "commit", "-q", "-m", "Fix by hand");
+      git(clone, "push", "-q", "origin", "issue/01-first");
+    } finally {
+      rmSync(clone, { recursive: true, force: true });
+    }
+  }
+
   async function publishFirst(): Promise<void> {
     await runWorkflow({ repoDir: repo.dir, agent: fakeAgent(repo.dir), publisher: fakePublisher({ pushFrom: repo.dir }), config, log });
   }
@@ -430,20 +450,47 @@ describe("The Issue file on the Pull Request", () => {
     expect(output.join("\n")).toContain(`Issue 01 is done: its Pull Request ${URL} is merged.`);
   });
 
-  it("leaves a working copy whose Issue file differs from the branch untouched, and warns", async () => {
+  it("marks the Issue done after the merge when its local branch was deleted, as with Issue 04", async () => {
     await publishFirst();
     mergeOnOrigin();
-    const edited = `${repo.read(FILE)}\nA HUMAN NOTE\n`;
-    repo.write(FILE, edited);
-    const before = git(repo.dir, "rev-parse", "main");
+    // GitHub deletes the head branch on merge, and the human deleted the local one.
+    git(repo.dir, "push", "-q", "origin", "--delete", "issue/01-first");
+    git(repo.dir, "branch", "-D", "issue/01-first");
+    repo.write("README.md", "# local edit\n");
 
     await runAfterMerge();
 
-    expect(repo.read(FILE)).toBe(edited);
-    expect(statusOf()).toBe("awaiting-merge");
-    expect(git(repo.dir, "rev-parse", "main")).toBe(before);
-    expect(output.join("\n")).toContain(`Warning: Issue 01's Pull Request ${URL} is merged, but ${FILE} was left as it is`);
-    expect(output.join("\n")).toContain("differs from the file at the tip of issue/01-first");
+    expect(statusOf()).toBe("done");
+    expect(git(repo.dir, "rev-parse", "main")).toBe(git(origin, "rev-parse", "main"));
+    expect(repo.read("feature.txt")).toBe("implemented\n");
+    expect(repo.read("README.md")).toBe("# local edit\n");
+    expect(output.join("\n")).not.toMatch(/Warning/);
+    expect(output.join("\n")).toContain(`Issue 01 is done: its Pull Request ${URL} is merged.`);
+  });
+
+  it("marks the Issue done after the merge when its Issue file differs from the branch's copy, as with Issue 08", async () => {
+    await publishFirst();
+    // The branch is fixed by hand and merged, and the working copy's Issue file is edited, so neither matches the tip.
+    fixBranchOnOrigin();
+    mergeOnOrigin();
+    repo.write(FILE, `${repo.read(FILE)}\nA HUMAN NOTE\n`);
+    repo.write("README.md", "# local edit\n");
+    repo.write("notes.txt", "untracked\n");
+
+    await runAfterMerge();
+
+    expect(statusOf()).toBe("done");
+    expect(git(repo.dir, "rev-parse", "main")).toBe(git(origin, "rev-parse", "main"));
+    expect(repo.read("fix.txt")).toBe("fixed by hand\n");
+    // GitHub's merged file wins over the local edit; other changes are left alone.
+    expect(repo.read(FILE)).not.toContain("A HUMAN NOTE");
+    expect(repo.read(FILE)).toContain("FIXED BY HAND");
+    expect(repo.read("README.md")).toBe("# local edit\n");
+    expect(repo.read("notes.txt")).toBe("untracked\n");
+    const text = output.join("\n");
+    expect(text).not.toMatch(/Warning/);
+    expect(text).toContain(`Note: the local edit to ${FILE} differed from the file the merge brought in, which replaced it.`);
+    expect(text).toContain(`Issue 01 is done: its Pull Request ${URL} is merged.`);
   });
 
   it("leaves the Issue file alone and warns when the target branch is not checked out", async () => {

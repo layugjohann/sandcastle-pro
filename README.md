@@ -178,7 +178,7 @@ The full format, including `Spec:`, `Model:` and the lines a Run adds, is in [do
 
 ### Optional helper: `land-done`
 
-Step 3 as one command. Save this as an executable script on your `PATH`, for example `~/.local/bin/land-done`, and make it executable with `chmod +x`. It must run on the default branch. It commits and pushes only the changed Issue files whose status is `done`, and leaves everything else uncommitted. If `git push` is rejected because the remote moved on, for example because you merged Pull Requests after the Run, it keeps the commit and tells you to run `git pull --rebase`, then `git push`. It never pulls or rebases on its own.
+Step 3 as one command. Save this as an executable script on your `PATH`, for example `~/.local/bin/land-done`, and make it executable with `chmod +x`. It must run on the default branch. It commits and pushes only the changed Issue files whose status is `done`, and leaves everything else uncommitted. If `git push` is rejected because the remote moved on, for example because you merged Pull Requests after the Run, it keeps the commit and tells you to run `git pull --rebase --autostash`, then `git push`. `--autostash` is needed because the Issue files the Run left uncommitted would otherwise block the rebase. It never pulls or rebases on its own.
 
 ```sh
 #!/bin/sh
@@ -205,7 +205,7 @@ git commit -q -m "$message"
 echo "land-done: committed \"$message\"."
 if ! git push -q; then
   echo "land-done: the commit was made, but git push failed." >&2
-  echo "land-done: if the remote moved on, run 'git pull --rebase', then 'git push'." >&2
+  echo "land-done: if the remote moved on, run 'git pull --rebase --autostash', then 'git push'." >&2
   exit 1
 fi
 echo "land-done: pushed to '$default'."

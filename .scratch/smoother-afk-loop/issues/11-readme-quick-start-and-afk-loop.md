@@ -1,6 +1,6 @@
 # 11: The README gets a Quick start and "The AFK loop"
 
-Status: ready-for-agent
+Status: in-progress
 Blocked by: 01, 03, 05, 06, 07, 09
 
 Spec: `.scratch/smoother-afk-loop/spec.md` (user stories 1–2, 19–28)
@@ -25,3 +25,25 @@ Spec: `.scratch/smoother-afk-loop/spec.md` (user stories 1–2, 19–28)
 - The token step is the manual `claude setup-token` step, because Issue 10 is still `ready-for-agent`.
 - The `### Optional helper: \`land-done\`` heading is kept as it was, now under a new `## Landing` section, so `init`'s link (`#optional-helper-land-done`) and the README script test still work.
 - The "Set up a project" details moved under Commands as `### init`, and the Run's details as `### run`.
+
+Usage: Implementer 24 input, 12,244 output, 38,921 cache creation, 455,778 cache read; Review Session 16 input, 3,690 output, 39,597 cache creation, 349,323 cache read.
+
+**Review Session: Non-critical Findings**
+
+- The sentence about linked versus npm installs (`sandcastle-pro ...` vs `npx sandcastle-pro ...`) under Commands repeats the note at the top of Quick start.
+
+**Review Session: Spec disagreement (not acted on)**
+
+- The Spec (Solution section and user story 20) gives the loop as Run → Merge → Land, but the Issue changes it to Run → Land → Merge, because the Run's catch-up step is what marks merged Issues done. The README follows the Issue. The Spec should be updated to match.
+
+**Implementer skipped**: issue/11-readme-quick-start-and-afk-loop already has 3 commits ahead of main, so the Run skips the Implementer and goes straight to the Review Session and the Gate.
+
+Usage: Review Session 14 input, 2,821 output, 37,344 cache creation, 287,398 cache read.
+
+**Review Session: Non-critical Findings**
+
+- The sentence about linked versus npm installs (`sandcastle-pro ...` vs `npx sandcastle-pro ...`) under Commands repeats the note at the top of Quick start.
+
+**Gate passed**: every command exited 0 (log: `.sandcastle/logs/gate-11-2026-12-15T17-04-15-214Z.log`).
+
+Usage: Body writer 2 input, 1,081 output, 31,312 cache creation, 12,013 cache read.

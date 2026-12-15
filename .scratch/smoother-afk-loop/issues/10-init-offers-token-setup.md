@@ -11,7 +11,7 @@ Spec: `.scratch/smoother-afk-loop/spec.md` (user stories 8–9)
 - [x] On yes, it runs `claude setup-token` interactively through the host dependency, takes the token, and writes `.sandcastle/.env` with `CLAUDE_CODE_OAUTH_TOKEN=<token>`.
 - [x] The file is created readable and writable only by the user (mode 0600).
 - [x] The token never appears in `init`'s output, its logs, or an error message.
-- [x] An existing `.sandcastle/.env` is never read, overwritten, or appended to, and nothing is asked.
+- [x] When `.sandcastle/.env` already exists, the token offer is not made: it never reads, overwrites or appends to that file, and nothing is asked. (The "Next steps" check from Issue 05 may still read it to tell whether a token is set.)
 - [x] When `claude setup-token` fails or is cancelled, `init` writes no `.env`, and the token step stays in the "Next steps" list.
 - [x] With `--non-interactive`, nothing is asked or run.
 - [x] Tests, using the fake host, cover: accepted, declined, `.env` already present, setup failing, non-interactive, the file mode, and the token never being logged.

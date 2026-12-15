@@ -1,5 +1,6 @@
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
+import type { DeleteHeadBranches } from "./publisher.js";
 
 const exec = promisify(execFile);
 
@@ -16,9 +17,16 @@ export interface Host {
    * fails, is cancelled, or prints no token. The token is never shown by this Host.
    */
   setupToken(): Promise<string | undefined>;
+  /**
+   * Reads the "Automatically delete head branches" setting of `repo` (`owner/name`) through `gh`. Returns `unknown`
+   * instead of throwing when it can't be read.
+   */
+  deletesHeadBranches(repo: string): Promise<DeleteHeadBranches>;
+  /** Turns that setting on for `repo` through `gh api`. Throws, with gh's message, when the change fails. */
+  turnOnDeleteHeadBranches(repo: string): Promise<void>;
 }
 
-/** The real machine: runs `which` (`where` on Windows) and `gh auth status`. */
+/** The real machine: runs `which` (`where` on Windows) and `gh`. */
 export const systemHost: Host = {
   nodeVersion: () => process.versions.node,
   async commandPath(command) {
@@ -40,6 +48,27 @@ export const systemHost: Host = {
     }
   },
   setupToken,
+  async deletesHeadBranches(repo) {
+    try {
+      const { stdout } = await exec("gh", ["repo", "view", repo, "--json", "deleteBranchOnMerge"]);
+      const { deleteBranchOnMerge } = JSON.parse(stdout) as { deleteBranchOnMerge?: unknown };
+      if (deleteBranchOnMerge === true) return "on";
+      if (deleteBranchOnMerge === false) return "off";
+      return "unknown";
+    } catch {
+      return "unknown";
+    }
+  },
+  async turnOnDeleteHeadBranches(repo) {
+    try {
+      // `-F` sends `true` as a JSON boolean, which the field needs.
+      await exec("gh", ["api", "--method", "PATCH", `repos/${repo}`, "-F", "delete_branch_on_merge=true", "--silent"]);
+    } catch (error) {
+      const stderr = (error as { stderr?: unknown }).stderr;
+      const detail = typeof stderr === "string" && stderr.trim() !== "" ? stderr.trim() : (error as Error).message;
+      throw new Error(detail, { cause: error });
+    }
+  },
 };
 
 /** The OAuth token `claude setup-token` prints. */

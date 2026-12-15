@@ -50,23 +50,32 @@ export async function initProject({
   }
   if (sandbox === "native" && !native) throw new Error(`No native sandbox for ${platform}. Use --sandbox docker.`);
 
-  const onGitHub = await originOnGitHub(repoDir);
+  const gitHubRepo = await originGitHubRepo(repoDir);
+  const onGitHub = gitHubRepo !== undefined;
   const checks = await checkPrerequisites(host, { platform, sandbox, onGitHub });
   reportChecks(checks, log);
 
   // An existing config is kept, so there is nothing to detect or ask.
   const configExists = existsSync(join(repoDir, CONFIG_FILE));
   let pullRequest = false;
+  let stack = false;
+  /** The step left for the delete-head-branches setting, when it isn't known to be on. */
+  let gitHubStep: string | undefined;
   if (!configExists) {
     gate ??= await chooseGate(await detectGate(repoDir), ask, log);
     // Offered only where publishing can work; elsewhere the setting stays off without a word.
     if (onGitHub && checks.ghLoggedIn) pullRequest = await choosePullRequest(ask, log);
+    if (pullRequest && ask) {
+      stack = await chooseStack(ask, log);
+      if (stack) gitHubStep = await offerDeleteHeadBranches(gitHubRepo!, host, ask, log);
+    }
     const config = {
       gate,
       model: DEFAULT_CONFIG.model,
       effort: DEFAULT_CONFIG.effort,
       sandbox,
       ...(pullRequest ? { pullRequest, bodyWriter: DEFAULT_CONFIG.bodyWriter } : {}),
+      ...(stack ? { stack: "run" } : {}),
     };
     await writeNew(repoDir, CONFIG_FILE, `${JSON.stringify(config, null, 2)}\n`, log);
   } else {
@@ -86,11 +95,16 @@ export async function initProject({
       const { model, effort } = DEFAULT_CONFIG.bodyWriter;
       log(`Pull Requests: on; each Issue that passes the Gate is published, its body written by ${model} at ${effort} effort.`);
     }
+    if (stack) log('Stacking: on ("stack": "run"); each Issue is built on the one before it. Merge their Pull Requests bottom-up.');
   } else {
     log(`Kept the Gate and sandbox in the existing ${CONFIG_FILE}; edit it to change them.`);
   }
   log("");
-  const steps = [...checks.failed.map((check) => check.fix), ...(await setupLeft(repoDir, host, pointer))];
+  const steps = [
+    ...checks.failed.map((check) => check.fix),
+    ...(gitHubStep === undefined ? [] : [gitHubStep]),
+    ...(await setupLeft(repoDir, host, pointer)),
+  ];
   if (steps.length === 0) {
     log("Next steps: nothing left to set up. Run `npx sandcastle-pro run`.");
     return;
@@ -256,13 +270,17 @@ async function chooseGate(detected: string[], ask: InitOptions["ask"], log: (lin
   }
 }
 
-/** Whether `origin` is on GitHub, which `git push` uses. False outside a git repo or without `origin`. */
-async function originOnGitHub(repoDir: string): Promise<boolean> {
+/**
+ * The GitHub repo `origin` points at, as `owner/name`, or `undefined` when `origin` isn't on GitHub, is missing,
+ * or this isn't a git repo. `git push` uses `origin`. SSH over port 443 (`ssh.github.com:443`) counts as GitHub too.
+ */
+async function originGitHubRepo(repoDir: string): Promise<string | undefined> {
   try {
     const origin = (await exec("git", ["remote", "get-url", "origin"], { cwd: repoDir })).stdout.trim();
-    return /github\.com[:/]/i.test(origin);
+    const match = /github\.com(?::\d+)?[:/]+([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i.exec(origin);
+    return match ? `${match[1]}/${match[2]}` : undefined;
   } catch {
-    return false;
+    return undefined;
   }
 }
 
@@ -277,6 +295,58 @@ async function choosePullRequest(ask: InitOptions["ask"], log: (line: string) =>
   }
   log("This repo is on GitHub and gh is logged in, so Runs can publish each Issue that passes the Gate as a Pull Request.");
   return /^\s*y/i.test(await ask("  Turn on Pull Requests? [y/N] "));
+}
+
+/** Whether to turn on stacking (`"stack": "run"`): off unless the user says yes. Asked only once Pull Requests are on. */
+async function chooseStack(ask: (question: string) => Promise<string>, log: (line: string) => void): Promise<boolean> {
+  log(
+    'Stacking ("stack": "run") builds each Issue on the one before it, so a Run can do several Issues while their ' +
+      "Pull Requests wait for you. You then merge them bottom-up, with merge commits.",
+  );
+  return /^\s*y/i.test(await ask("  Turn on stacking? [y/N] "));
+}
+
+/** Where to turn on the delete-head-branches setting by hand. */
+function deleteHeadBranchesManually(repo: string): string {
+  return (
+    `Turn on "Automatically delete head branches" on ${repo} in Settings → General → Pull Requests ` +
+    `(https://github.com/${repo}/settings; needs a repo admin). Stacking needs it so GitHub retargets the next Pull Request when you merge one.`
+  );
+}
+
+/**
+ * Stacking needs GitHub to delete a merged Pull Request's branch, so the next one is retargeted. Reads the
+ * setting and, when it is off, offers to turn it on. Returns the step left for the user, or `undefined` when the
+ * setting is on.
+ */
+async function offerDeleteHeadBranches(
+  repo: string,
+  host: Host,
+  ask: (question: string) => Promise<string>,
+  log: (line: string) => void,
+): Promise<string | undefined> {
+  const setting = await host.deletesHeadBranches(repo);
+  if (setting === "on") {
+    log(`"Automatically delete head branches" is on for ${repo}, as stacking needs.`);
+    return undefined;
+  }
+  if (setting === "unknown") {
+    log(`Couldn't read whether "Automatically delete head branches" is on for ${repo}; stacking needs it.`);
+    return deleteHeadBranchesManually(repo);
+  }
+  log(`Stacking needs "Automatically delete head branches", which is off for ${repo}.`);
+  if (!/^\s*y/i.test(await ask(`  Turn on 'Automatically delete head branches' on ${repo}? [y/N] `))) {
+    return deleteHeadBranchesManually(repo);
+  }
+  try {
+    await host.turnOnDeleteHeadBranches(repo);
+    log(`Turned on "Automatically delete head branches" for ${repo}.`);
+    return undefined;
+  } catch (error) {
+    log(`Couldn't turn it on: ${(error as Error).message}`);
+    log(`  ${deleteHeadBranchesManually(repo)}`);
+    return deleteHeadBranchesManually(repo);
+  }
 }
 
 const ISSUE_FORMAT_DOC = "docs/agents/sandcastle-pro-issues.md";

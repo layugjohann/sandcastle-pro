@@ -59,6 +59,7 @@ You don't need to run `init` again after an update. Read the changes for any new
 - checks that Node is 20 or later, that `git` on macOS isn't Apple's `/usr/bin/git`, and, when `origin` is on GitHub, that `gh` is installed and logged in; a failed check names its fix and never stops `init`;
 - detects Gate commands from package scripts, Python project config and Makefile targets, and asks you to keep, drop or add commands;
 - offers to turn on Pull Requests, when `origin` is on GitHub and `gh` is logged in;
+- once Pull Requests are on, offers to turn on stacking (`"stack": "run"`); with stacking on, reads the repo's "Automatically delete head branches" setting through `gh` and, when it is off, asks before turning it on (if that fails, or you say no, it goes into "Next steps");
 - writes `sandcastle-pro.config.json`, `.sandcastle/CODING_STANDARDS.md`, `.sandcastle/.env.example` and `docs/agents/sandcastle-pro-issues.md`;
 - adds `.sandcastle/.env`, `.sandcastle/logs/` and `.sandcastle/worktrees/` to `.gitignore`.
 
@@ -67,7 +68,7 @@ You don't need to run `init` again after an update. Read the changes for any new
 | `--gate CMD` | Use this Gate command instead of the detected ones. Repeat it for each command, in the order they run. |
 | `--sandbox native` | Seatbelt on macOS, bubblewrap on Linux. The default on those systems. |
 | `--sandbox docker` | Docker, for stronger isolation. The default on other systems. |
-| `--non-interactive` | Never ask questions: use the detected Gate commands. This is also the default without a terminal. |
+| `--non-interactive` | Never ask questions or change anything on GitHub: use the detected Gate commands. This is also the default without a terminal. |
 
 It ends with a numbered "Next steps" list of only what is still left, which can include:
 

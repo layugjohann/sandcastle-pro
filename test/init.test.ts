@@ -4,24 +4,47 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createTempRepo, git, useTempHome, writeFile, type TempRepo } from "./helpers.js";
-import { initProject, loadCodingStandards, loadConfig, STATUSES, type Host } from "../src/index.js";
+import { initProject, loadCodingStandards, loadConfig, STATUSES, type DeleteHeadBranches, type Host } from "../src/index.js";
 
 interface FakeHostOptions {
   node?: string;
   /** Path of each command on PATH; `undefined` means not installed. */
   commands?: Record<string, string | undefined>;
   ghLoggedIn?: boolean;
+  /** The repo's "Automatically delete head branches" setting. */
+  deletesHeadBranches?: DeleteHeadBranches;
+  /** Set to make turning that setting on fail with this message. */
+  turnOnFails?: string;
 }
 
+/** A fake host that also records what init asks GitHub. */
+type FakeHost = Host & { reads: string[]; turnedOn: string[] };
+
 /** A machine where every check passes: Node 22, Homebrew's git, gh logged in, and land-done installed. */
-function fakeHost({ node = "22.11.0", commands = {}, ghLoggedIn = true }: FakeHostOptions = {}): Host {
+function fakeHost({ node = "22.11.0", commands = {}, ghLoggedIn = true, deletesHeadBranches = "off", turnOnFails }: FakeHostOptions = {}): FakeHost {
   const paths: Record<string, string | undefined> = {
     git: "/opt/homebrew/bin/git",
     gh: "/opt/homebrew/bin/gh",
     "land-done": "/Users/me/.local/bin/land-done",
     ...commands,
   };
-  return { nodeVersion: () => node, commandPath: async (command) => paths[command], ghLoggedIn: async () => ghLoggedIn };
+  const reads: string[] = [];
+  const turnedOn: string[] = [];
+  return {
+    nodeVersion: () => node,
+    commandPath: async (command) => paths[command],
+    ghLoggedIn: async () => ghLoggedIn,
+    async deletesHeadBranches(repo) {
+      reads.push(repo);
+      return deletesHeadBranches;
+    },
+    async turnOnDeleteHeadBranches(repo) {
+      if (turnOnFails !== undefined) throw new Error(turnOnFails);
+      turnedOn.push(repo);
+    },
+    reads,
+    turnedOn,
+  };
 }
 
 describe("init", () => {
@@ -30,7 +53,7 @@ describe("init", () => {
   let output: string[];
   const log = (line: string) => output.push(line);
   /** A machine where every check passes, unless a test changes it. */
-  let host: Host;
+  let host: FakeHost;
 
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), "sandcastle-pro-init-"));
@@ -582,6 +605,148 @@ describe("init", () => {
 
       expect(user.questions).toEqual([]);
       expect((await loadConfig(repo.dir)).pullRequest).toBe(false);
+    });
+  });
+  describe("offering stacking and the delete-head-branches setting", () => {
+    let repo: TempRepo;
+    beforeEach(() => {
+      repo = createTempRepo();
+      git(repo.dir, "remote", "add", "origin", "git@github.com:owner/repo.git");
+      writeFile(repo.dir, ".sandcastle/.env", "CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-x\n");
+      writeFile(repo.dir, ".sandcastle/CODING_STANDARDS.md", "- Use tabs.\n");
+      writeFile(repo.dir, ".scratch/login/issues/01-form.md", "# 01: Form\n");
+    });
+    afterEach(() => repo.cleanup());
+
+    const text = () => output.join("\n");
+    const nextSteps = () => {
+      const start = output.indexOf("Next steps:");
+      return start === -1 ? [] : output.slice(start + 1).map((line) => line.replace(/^ {2}\d+\. /, ""));
+    };
+    /** Answers Pull Requests, stacking and the GitHub setting from `answers`, and anything else with Enter. */
+    function answering(answers: { pullRequest?: string; stack?: string; deleteHead?: string }) {
+      const questions: string[] = [];
+      const ask = async (question: string) => {
+        questions.push(question);
+        if (/Pull Requests\?/.test(question)) return answers.pullRequest ?? "";
+        if (/stacking\?/i.test(question)) return answers.stack ?? "";
+        if (/delete head branches/i.test(question)) return answers.deleteHead ?? "";
+        return "";
+      };
+      return { ask, questions };
+    }
+    const askedStacking = (questions: string[]) => questions.some((q) => /stacking/i.test(q));
+    const askedDeleteHead = (questions: string[]) => questions.some((q) => /delete head branches/i.test(q));
+
+    it("offers stacking after Pull Requests are turned on, and writes \"stack\": \"run\" on yes", async () => {
+      const user = answering({ pullRequest: "y", stack: "y", deleteHead: "y" });
+      host = fakeHost({ deletesHeadBranches: "on" });
+
+      await initProject({ repoDir: repo.dir, gate: ["true"], ask: user.ask, host, log });
+
+      const stackAt = user.questions.findIndex((q) => /stacking/i.test(q));
+      const pullRequestAt = user.questions.findIndex((q) => /Pull Requests\?/.test(q));
+      expect(stackAt).toBeGreaterThan(pullRequestAt);
+      expect(user.questions[stackAt]).toMatch(/\[y\/N\]/);
+      const config = await loadConfig(repo.dir);
+      expect(config.stack).toBe("run");
+      expect(text()).toMatch(/Stacking: on/);
+    });
+
+    it.each([[""], ["n"]])("leaves stacking off, and doesn't touch GitHub, when the user answers %j", async (answer) => {
+      const user = answering({ pullRequest: "y", stack: answer });
+      host = fakeHost();
+
+      await initProject({ repoDir: repo.dir, gate: ["true"], ask: user.ask, host, log });
+
+      expect(askedStacking(user.questions)).toBe(true);
+      expect((await loadConfig(repo.dir)).stack).toBe(false);
+      expect(readFileSync(join(repo.dir, "sandcastle-pro.config.json"), "utf8")).not.toMatch(/stack/);
+      expect(host.reads).toEqual([]);
+      expect(askedDeleteHead(user.questions)).toBe(false);
+      expect(nextSteps()).toEqual([]);
+    });
+
+    it("does not offer stacking when Pull Requests stay off", async () => {
+      const user = answering({ pullRequest: "n", stack: "y" });
+
+      await initProject({ repoDir: repo.dir, gate: ["true"], ask: user.ask, host, log });
+
+      expect(askedStacking(user.questions)).toBe(false);
+      expect((await loadConfig(repo.dir)).stack).toBe(false);
+    });
+
+    it("reads the setting for the origin's repo and asks nothing more when it is already on", async () => {
+      const user = answering({ pullRequest: "y", stack: "y", deleteHead: "y" });
+      host = fakeHost({ deletesHeadBranches: "on" });
+
+      await initProject({ repoDir: repo.dir, gate: ["true"], ask: user.ask, host, log });
+
+      expect(host.reads).toEqual(["owner/repo"]);
+      expect(askedDeleteHead(user.questions)).toBe(false);
+      expect(host.turnedOn).toEqual([]);
+      expect(nextSteps()).toEqual([]);
+    });
+
+    it("asks, naming the repo, and turns the setting on when it is off and the user says yes", async () => {
+      const user = answering({ pullRequest: "y", stack: "y", deleteHead: "y" });
+      host = fakeHost({ deletesHeadBranches: "off" });
+
+      await initProject({ repoDir: repo.dir, gate: ["true"], ask: user.ask, host, log });
+
+      expect(user.questions).toContainEqual(expect.stringMatching(/Turn on 'Automatically delete head branches' on owner\/repo\? \[y\/N\]/));
+      expect(host.turnedOn).toEqual(["owner/repo"]);
+      expect(text()).toMatch(/Turned on "Automatically delete head branches" for owner\/repo/);
+      expect(nextSteps()).toEqual([]);
+      expect((await loadConfig(repo.dir)).stack).toBe("run");
+    });
+
+    it.each([[""], ["n"]])("leaves the setting alone and lists it in Next steps when the user answers %j", async (answer) => {
+      const user = answering({ pullRequest: "y", stack: "y", deleteHead: answer });
+      host = fakeHost({ deletesHeadBranches: "off" });
+
+      await initProject({ repoDir: repo.dir, gate: ["true"], ask: user.ask, host, log });
+
+      expect(askedDeleteHead(user.questions)).toBe(true);
+      expect(host.turnedOn).toEqual([]);
+      expect(nextSteps()).toEqual([expect.stringMatching(/Automatically delete head branches.*owner\/repo.*Settings → General → Pull Requests/)]);
+      expect((await loadConfig(repo.dir)).stack).toBe("run");
+    });
+
+    it("prints the manual path and lists it in Next steps when the change fails", async () => {
+      const user = answering({ pullRequest: "y", stack: "y", deleteHead: "y" });
+      host = fakeHost({ deletesHeadBranches: "off", turnOnFails: "HTTP 404: Not Found (must have admin rights)" });
+
+      await initProject({ repoDir: repo.dir, gate: ["true"], ask: user.ask, host, log });
+
+      const beforeSteps = output.slice(0, output.indexOf("Next steps:")).join("\n");
+      expect(beforeSteps).toMatch(/Couldn't turn it on: HTTP 404/);
+      expect(beforeSteps).toMatch(/Settings → General → Pull Requests/);
+      expect(nextSteps()).toEqual([expect.stringMatching(/Automatically delete head branches.*owner\/repo.*General → Pull Requests/)]);
+      expect((await loadConfig(repo.dir)).stack).toBe("run");
+    });
+
+    it("lists the setting in Next steps, without asking, when it can't be read", async () => {
+      const user = answering({ pullRequest: "y", stack: "y", deleteHead: "y" });
+      host = fakeHost({ deletesHeadBranches: "unknown" });
+
+      await initProject({ repoDir: repo.dir, gate: ["true"], ask: user.ask, host, log });
+
+      expect(askedDeleteHead(user.questions)).toBe(false);
+      expect(host.turnedOn).toEqual([]);
+      expect(nextSteps()).toEqual([expect.stringMatching(/Automatically delete head branches.*owner\/repo/)]);
+    });
+
+    it("asks nothing and changes nothing on GitHub when non-interactive", async () => {
+      host = fakeHost({ deletesHeadBranches: "off" });
+
+      await initProject({ repoDir: repo.dir, gate: ["true"], host, log });
+
+      expect(host.reads).toEqual([]);
+      expect(host.turnedOn).toEqual([]);
+      const config = await loadConfig(repo.dir);
+      expect(config.stack).toBe(false);
+      expect(config.pullRequest).toBe(false);
     });
   });
 });

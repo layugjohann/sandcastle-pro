@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { promisify } from "node:util";
 import { readOptional } from "./files.js";
-import { AgentCallError, STAGE_NAMES, type AgentCall, type AgentResult, type Agent, type Finding, type PausableStage, type Review } from "./agent.js";
+import { AgentCallError, STAGE_NAMES, type AgentCall, type AgentResult, type Agent, type Effort, type Finding, type PausableStage, type Review, type TokenUsage } from "./agent.js";
 import { loadCodingStandards } from "./coding-standards.js";
 import { loadConfig, type Config } from "./config.js";
 import { runGate, withoutNpmExecPath, type GateResult } from "./gate.js";
@@ -13,7 +13,8 @@ import { fenced } from "./markdown.js";
 import { buildBodyWriterPrompt, buildImplementerPrompt, buildResumePrompt, buildReviewPrompt } from "./prompt.js";
 import { createGitHubPublisher, type Publisher } from "./publisher.js";
 import { buildPullRequestBody, buildWrittenPullRequestBody, stackedOnText, truncateStart, type PullRequestBodyInput, type StackedOnBaseIssue } from "./pull-request-body.js";
-import { formatUsage, type IssueUsage } from "./usage.js";
+import { formatNextSteps, type StoppedIssue } from "./next-steps.js";
+import { formatUsage, sumUsage, type IssueUsage } from "./usage.js";
 
 const exec = promisify(execFile);
 
@@ -67,6 +68,8 @@ export type IssueResult =
   | ({ outcome: "gate-failed"; gate: GateResult } & ReviewedIssue)
   | ({ outcome: "critical-unfixed"; unfixedCritical: Finding[] } & ReviewedIssue)
   | ({ outcome: "paused"; pausedAt: PausedAt } & IssueOutcomeDetails)
+  /** The Review Session returned no valid Findings block, so the Issue went to `ready-for-human` without the Gate. */
+  | ({ outcome: "review-failed" } & IssueOutcomeDetails)
   /** A Stacked Issue whose `Stacked on:` branch is gone locally, so it went to `ready-for-human` without being worked on. */
   | ({ outcome: "base-missing"; base: string } & IssueOutcomeDetails)
   /**
@@ -78,6 +81,8 @@ export type IssueResult =
 export interface RunResult {
   /** The Issues this Run processed, in order. Empty when none was ready. */
   issues: IssueResult[];
+  /** The Issues the Run's catch-up step marked `done` in the working copy, which the human Lands with `land-done`. */
+  done: Issue[];
 }
 
 /**
@@ -86,6 +91,7 @@ export interface RunResult {
  * resumed first, in the stage it stopped in. A Gate failure, or a Critical Finding the
  * Review Session left unfixed, ends the Run, because later Issues may build on the
  * broken one; so does the usage limit, so the human decides when to spend the next window.
+ * A Review Session that returns no valid Findings sends only its own Issue to the human.
  */
 export async function runWorkflow(options: RunOptions): Promise<RunResult> {
   const log = options.log ?? ((line: string) => console.log(line));
@@ -98,29 +104,88 @@ export async function runWorkflow(options: RunOptions): Promise<RunResult> {
   const config = options.config ?? (await loadConfig(options.repoDir));
   const store = options.store ?? createIssueStore(options.repoDir, { stack: config.stack });
   const publisher = options.publisher ?? createGitHubPublisher(options.repoDir);
+  if (config.stack !== false) await warnIfHeadBranchesKept(publisher, log);
   const context = { ...options, config, targetBranch, log, store, publisher };
-  await markMergedIssuesDone(context);
+  const caughtUp = await markMergedIssuesDone(context);
 
   const issues: IssueResult[] = [];
   try {
-    await runIssues(issues, count, context);
+    await runIssues(issues, count, context, caughtUp.unstackable);
   } finally {
     // Printed even when an Issue throws, so the cost of the Issues already finished is not lost.
     if (issues.length > 0) {
       log(["Usage this Run:", ...issues.map((r) => `Issue ${r.issue.id}: ${formatUsage(r.usage)}`)].join("\n"));
     }
   }
-  return { issues };
+  const stopped: StoppedIssue[] = [
+    ...caughtUp.stranded.map((issue) => ({ issue, status: "ready-for-human" as const })),
+    ...issues.flatMap((r) => {
+      const status = STOPPED_STATUS[r.outcome];
+      return status ? [{ issue: r.issue, status }] : [];
+    }),
+  ];
+  log(
+    formatNextSteps({
+      done: caughtUp.done,
+      awaitingMerge: await store.awaitingMerge(),
+      stopped,
+      stack: config.stack,
+      pullRequest: config.pullRequest,
+      targetBranch,
+    }),
+  );
+  return { issues, done: caughtUp.done };
 }
 
-/** Processes ready Issues one after another, pushing each result onto `issues` as it finishes. */
-async function runIssues(issues: IssueResult[], count: number, context: IssueContext): Promise<void> {
-  const { store, log } = context;
+/** The status each outcome that stops an Issue leaves it in. */
+const STOPPED_STATUS: Record<IssueResult["outcome"], StoppedIssue["status"] | undefined> = {
+  "awaiting-merge": undefined,
+  "spec-disagreement": "needs-info",
+  "gate-failed": "ready-for-human",
+  "critical-unfixed": "ready-for-human",
+  paused: "paused",
+  "review-failed": "ready-for-human",
+  "base-missing": "ready-for-human",
+  "base-moved": "ready-for-human",
+};
+
+const DELETE_HEAD_BRANCHES_SETTING = `"Automatically delete head branches" (Settings → General → Pull Requests)`;
+
+/**
+ * With stacking on, merging the bottom Pull Request must delete its branch so GitHub retargets the next one onto the
+ * target branch. Only reads the setting: changing it is left to `init`, with the user's OK.
+ */
+async function warnIfHeadBranchesKept(publisher: Publisher, log: (line: string) => void): Promise<void> {
+  const setting = await publisher.deletesHeadBranches();
+  if (setting === "off") {
+    log(
+      `Warning: the repo's ${DELETE_HEAD_BRANCHES_SETTING} setting is off. With stacking on, merging the bottom Pull Request leaves the next one targeting a merged branch, so its merge never reaches the target branch. Turn the setting on before merging.`,
+    );
+  } else if (setting === "unknown") {
+    log(`Warning: couldn't check the repo's ${DELETE_HEAD_BRANCHES_SETTING} setting. With stacking on, turn it on before merging.`);
+  }
+}
+
+/**
+ * Processes ready Issues one after another, pushing each result onto `issues` as it finishes. Never starts an Issue
+ * on a base in `unstackable`: it stops the Run with a warning instead.
+ */
+async function runIssues(issues: IssueResult[], count: number, context: IssueContext, unstackable: Unstackable): Promise<void> {
+  const { store, log, targetBranch } = context;
   while (issues.length < count) {
     const issue = await store.next();
     if (!issue) {
       const progress = issues.length === 0 ? "Nothing to do." : `Processed ${issues.length} of ${count}.`;
       log([`No Issue is ready for an agent. ${progress}`, ...blockedLines(await store.blocked())].join("\n"));
+      break;
+    }
+    // A paused Issue already has its work on its base, so only a new start is refused.
+    const base = baseOf(issue, targetBranch);
+    const unsafe = issue.status === "paused" ? undefined : unstackable.get(base);
+    if (unsafe) {
+      log(
+        `Warning: Issue ${issue.id} would be stacked on Issue ${unsafe.issue.id}'s branch ${base}, but ${unsafe.reason}, so the Run does not start it. Stopping the Run: no further Issues are started.`,
+      );
       break;
     }
     const result = await runIssue(issue, context);
@@ -166,6 +231,16 @@ function blockedLines(blocked: readonly BlockedIssue[]): string[] {
   return lines;
 }
 
+/** The branches of `awaiting-merge` Issues a new Issue must not be stacked on, each with its Issue and why. */
+type Unstackable = Map<string, { issue: Issue; reason: string }>;
+
+/** What the catch-up step did: the Issues it marked `done` or sent to `ready-for-human`, and the branches not to stack on. */
+interface CaughtUp {
+  done: Issue[];
+  stranded: Issue[];
+  unstackable: Unstackable;
+}
+
 type IssueContext = Omit<RunOptions, "config" | "count" | "log" | "store" | "targetBranch" | "publisher"> & {
   config: Config;
   targetBranch: string;
@@ -182,12 +257,17 @@ type IssueContext = Omit<RunOptions, "config" | "count" | "log" | "store" | "tar
  * every Issue above it in the Stack to `ready-for-human`, except those whose own Pull Request reached the target branch.
  *
  * Every state is read before anything is moved, so the outcome does not depend on the order Issues are visited in.
+ *
+ * Returns the Issues it marked `done` or sent to `ready-for-human`, and the Issues left `awaiting-merge` whose Pull
+ * Request is merged, or whose state can't be read: no Issue may be stacked on them, since their branch is not unmerged
+ * work the Run can build on.
  */
-async function markMergedIssuesDone(context: IssueContext): Promise<void> {
+async function markMergedIssuesDone(context: IssueContext): Promise<CaughtUp> {
   const { repoDir, targetBranch, store, log, publisher, config } = context;
   /** Issues whose work is on the target branch: `pull` still needs its file caught up, `ready` does not. */
   const merged = { pull: [] as Issue[], ready: [] as Issue[] };
   const closed: Issue[] = [];
+  const unstackable: Unstackable = new Map();
   for (const issue of await store.awaitingMerge()) {
     if (!issue.pullRequest) {
       if (await isMerged(repoDir, issue.branch, targetBranch)) merged.ready.push(issue);
@@ -198,6 +278,7 @@ async function markMergedIssuesDone(context: IssueContext): Promise<void> {
       status = await publisher.state(issue.pullRequest);
     } catch (error) {
       log(`Warning: could not read the state of Issue ${issue.id}'s Pull Request ${issue.pullRequest}, so it stays awaiting-merge: ${errorMessage(error)}`);
+      unstackable.set(issue.branch, { issue, reason: `the Run could not tell whether its Pull Request ${issue.pullRequest} is merged (${errorMessage(error)})` });
       continue;
     }
     if (status.state === "CLOSED") {
@@ -209,6 +290,7 @@ async function markMergedIssuesDone(context: IssueContext): Promise<void> {
       log(
         `Warning: Issue ${issue.id}'s Pull Request ${issue.pullRequest} was merged into ${status.base}, not the target branch ${targetBranch}, so it stays awaiting-merge. Merge its Base Issue's Pull Request first, so GitHub retargets the next Pull Request to ${targetBranch}.`,
       );
+      unstackable.set(issue.branch, { issue, reason: `its Pull Request ${issue.pullRequest} is already merged into ${status.base}` });
       continue;
     }
     // The Issue file was committed onto the branch, so the merge brings it in: catch up first.
@@ -220,7 +302,13 @@ async function markMergedIssuesDone(context: IssueContext): Promise<void> {
   const onTarget = new Set([...merged.pull, ...merged.ready].map((i) => i.path));
   // Plan the cascade from the states as read, before anything is moved.
   const stranded = await strandedByClosedIssues(closed, context, onTarget);
-  for (const issue of [...merged.ready, ...(await pullMergedIssueFiles(merged.pull, context))]) {
+  const caughtUp = await pullMergedIssueFiles(merged.pull, context);
+  for (const issue of merged.pull) {
+    if (!caughtUp.includes(issue)) {
+      unstackable.set(issue.branch, { issue, reason: `its Pull Request ${issue.pullRequest} is already merged into ${targetBranch}, though the Run could not catch up` });
+    }
+  }
+  for (const issue of [...merged.ready, ...caughtUp]) {
     await store.transition(issue, "done");
     log(
       issue.pullRequest
@@ -234,6 +322,7 @@ async function markMergedIssuesDone(context: IssueContext): Promise<void> {
     log(`Issue ${issue.id} is wontfix: its Pull Request ${issue.pullRequest} was closed without being merged.`);
   }
   for (const { issue, closedIssue } of stranded) await sendToHuman(issue, closedIssue, context);
+  return { done: [...merged.ready, ...caughtUp], stranded: stranded.map((s) => s.issue), unstackable };
 }
 
 /** Statuses an Issue above a closed Issue keeps: finished, or already with the human. */
@@ -313,11 +402,14 @@ interface DiscardedEdit {
 }
 
 /**
- * Fast-forwards the target branch over the merged Pull Requests of `issues`. A merged Stacked Issue's branch also
- * holds the Issue files of the Issues it is stacked on, so the pull brings those in too. Each such file's local
- * edit, which would make `git pull` refuse, is discarded first, but only when it matches the file at the tip of the
- * merged Issue's branch, so nothing the merge does not bring back is lost. When a check or the pull fails, the files
- * are put back as they were and a warning is logged. Returns the Issues that caught up. Other files are never touched.
+ * Fast-forwards the target branch over the merged Pull Requests of `issues`. GitHub's merged state is the authority:
+ * the merge brings in each Issue's file as the Pull Request had it, whether or not the Issue's local branch still exists
+ * and whatever the working copy's copy says. A merged Stacked Issue's branch also holds the Issue files of the Issues it
+ * is stacked on, so the pull brings those in too. Each such file's local edit, which would make `git pull` refuse, is
+ * discarded first, but only when the pull changes that file; when the edit differs from the merged file, a note says the
+ * merged file replaced it. When the target branch is not checked out, the fetch fails, a discard fails or the pull
+ * fails, the files are put back as they were and a warning is logged. Returns the Issues that caught up. Other files are
+ * never touched.
  */
 async function pullMergedIssueFiles(issues: readonly Issue[], context: IssueContext): Promise<Issue[]> {
   const { repoDir, targetBranch, log } = context;
@@ -325,49 +417,53 @@ async function pullMergedIssueFiles(issues: readonly Issue[], context: IssueCont
   const warn = (issue: Issue, file: string, reason: string) =>
     log(`Warning: Issue ${issue.id}'s Pull Request ${issue.pullRequest} is merged, but ${file} was left as it is and the Issue stays awaiting-merge: ${reason}`);
   const current = await git(repoDir, "branch", "--show-current");
+  if (current !== targetBranch) {
+    for (const issue of issues) {
+      warn(issue, relative(repoDir, issue.path), `the target branch ${targetBranch} is not checked out (the working copy is on ${current || "a detached HEAD"}).`);
+    }
+    return [];
+  }
+  // Only a file the pull changes has an edit it would refuse to overwrite. Any other local edit is kept, such as a
+  // Base Issue already marked `done` by an earlier Run but not yet Landed, which must not fall back to `awaiting-merge`.
+  let changedByPull: Set<string>;
+  try {
+    await git(repoDir, "fetch", "-q", "origin", targetBranch);
+    changedByPull = new Set((await git(repoDir, "diff", "--name-only", "HEAD", "FETCH_HEAD")).split("\n"));
+  } catch (error) {
+    for (const issue of issues) {
+      warn(issue, relative(repoDir, issue.path), `\`git fetch origin ${targetBranch}\` failed: ${gitErrorMessage(error)}`);
+    }
+    return [];
+  }
   const discarded: DiscardedEdit[] = [];
   const pulled: Issue[] = [];
   for (const issue of issues) {
     const file = relative(repoDir, issue.path);
-    if (current !== targetBranch) {
-      warn(issue, file, `the target branch ${targetBranch} is not checked out (the working copy is on ${current || "a detached HEAD"}).`);
-      continue;
-    }
-    // Its own file always; a Base Issue's file only when it has a local edit the pull would refuse to overwrite. A file
-    // an earlier Issue's check already discarded is skipped: the pull brings it in for both.
+    // Its own file and its Base Issues' files, each only when it has a local edit and the pull changes it. A file an
+    // earlier Issue already discarded is skipped: the pull brings it in for both.
     const already = new Set(discarded.map((edit) => edit.path));
-    const paths = already.has(issue.path) ? [] : [issue.path];
-    for (const path of await baseIssuePaths(issue, context)) {
-      if (!already.has(path) && (await git(repoDir, "status", "--porcelain", "--", relative(repoDir, path)))) paths.push(path);
-    }
-    let failure: { file: string; reason: string } | undefined;
-    for (const path of paths) {
-      const reason = await differenceFromBranch(repoDir, relative(repoDir, path), issue.branch);
-      if (reason) {
-        failure = { file: relative(repoDir, path), reason };
-        break;
-      }
+    const paths: string[] = [];
+    for (const path of [issue.path, ...(await baseIssuePaths(issue, context))]) {
+      const name = relative(repoDir, path);
+      if (!already.has(path) && changedByPull.has(name) && (await git(repoDir, "status", "--porcelain", "--", name))) paths.push(path);
     }
     const edits: DiscardedEdit[] = [];
     let discarding = file;
     try {
-      for (const path of failure ? [] : paths) {
+      for (const path of paths) {
         discarding = relative(repoDir, path);
         const edit: DiscardedEdit = {
           path,
           file: discarding,
           content: await readFile(path),
-          indexEntry: await git(repoDir, "ls-files", "-s", "--", relative(repoDir, path)),
+          indexEntry: await git(repoDir, "ls-files", "-s", "--", discarding),
         };
         edits.push(edit);
         await git(repoDir, "checkout", "HEAD", "--", edit.file);
       }
     } catch (error) {
       for (const edit of edits) await restoreEdit(repoDir, edit);
-      failure = { file: discarding, reason: `could not discard its local edit: ${errorMessage(error)}` };
-    }
-    if (failure) {
-      warn(issue, failure.file, failure.reason);
+      warn(issue, discarding, `could not discard its local edit: ${errorMessage(error)}`);
       continue;
     }
     discarded.push(...edits);
@@ -382,6 +478,12 @@ async function pullMergedIssueFiles(issues: readonly Issue[], context: IssueCont
       warn(issue, relative(repoDir, issue.path), `\`git pull --ff-only origin ${targetBranch}\` failed: ${gitErrorMessage(error)}`);
     }
     return [];
+  }
+  for (const edit of discarded) {
+    const merged = await readOptional(edit.path);
+    if (merged !== edit.content.toString()) {
+      log(`Note: the local edit to ${edit.file} differed from the file the merge brought in, which replaced it.`);
+    }
   }
   return pulled;
 }
@@ -398,18 +500,6 @@ async function baseIssuePaths(issue: Issue, { store }: IssueContext): Promise<st
     branch = baseIssue.stackedOn;
   }
   return paths;
-}
-
-/** Why the working copy's `file` is not the one at the tip of `branch`, or undefined when it is. */
-async function differenceFromBranch(repoDir: string, file: string, branch: string): Promise<string | undefined> {
-  let atTip: string;
-  try {
-    atTip = await git(repoDir, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}:${file}`);
-  } catch {
-    return `it is not on the local branch ${branch}.`;
-  }
-  const local = await git(repoDir, "hash-object", "--", file);
-  return local === atTip ? undefined : `it differs from the file at the tip of ${branch}.`;
 }
 
 async function restoreEdit(repoDir: string, { path, content, indexEntry, file }: DiscardedEdit): Promise<void> {
@@ -498,18 +588,13 @@ async function runIssue(issue: Issue, options: IssueContext): Promise<IssueResul
   const model = issue.model ?? config.model;
   const usage: IssueUsage = {};
 
-  if (resume?.stage !== "review-session") {
-    const implemented = await callAgent(issue, options, {
-      stage: "implementer",
-      prompt: resume
-        ? buildResumePrompt("implementer")
-        : buildImplementerPrompt(issue, await readOptional(join(repoDir, "GLOSSARY.md")), config.gate),
-      model,
-      effort,
-      branch,
-      maxIterations: config.maxIterations.implementer,
-      resumeSession: resume?.sessionId,
-    });
+  const done = resume ? undefined : await finishedWork(repoDir, branch, base);
+  if (done) {
+    const note = `${branch} already has ${done} ahead of ${base}, so the Run skips the Implementer and goes straight to the Review Session and the Gate.`;
+    await store.comment(issue, `**Implementer skipped**: ${note}`);
+    log(`Issue ${issue.id}: ${note}`);
+  } else if (resume?.stage !== "review-session") {
+    const implemented = await implement(issue, options, { model, effort, base, resumeSession: resume?.sessionId });
     usage.implementer = implemented.usage;
     if (implemented.kind === "limit-reached") return pauseAtLimit(issue, { stage: "implementer", sessionId: implemented.sessionId }, usage, options);
   }
@@ -526,6 +611,8 @@ async function runIssue(issue: Issue, options: IssueContext): Promise<IssueResul
           // Loaded only here: the Implementer never pays for Coding Standards.
           standards: await loadCodingStandards(repoDir),
           gate: config.gate,
+          glossary: await readOptional(join(repoDir, "GLOSSARY.md")),
+          sandbox: config.sandbox,
         }),
     model,
     effort,
@@ -539,8 +626,15 @@ async function runIssue(issue: Issue, options: IssueContext): Promise<IssueResul
   await store.comment(issue, formatUsage(usage));
   const { review } = reviewed;
   if (!review) {
-    // No structured Findings is a failed review, not a clean one; the Gate must not run on it.
-    throw new Error(`Review Session on ${branch} returned no structured Findings; Issue ${issue.id} stays in-progress.`);
+    // No structured Findings is a failed review, not a clean one; the Gate must not run on it. Later Issues don't
+    // build on a review, so the Run goes on.
+    await store.comment(
+      issue,
+      `**Review Session failed**: the Review Session on \`${branch}\` ended without a valid fenced \`json\` block of Findings in any of its replies, so the Run can't tell whether the change is right. The Gate did not run and no Pull Request was opened. Review the branch yourself, or set this Issue back to ready-for-agent to run a fresh Review Session; the branch's commits are kept, so if it has any, the Implementer is skipped.`,
+    );
+    await store.transition(issue, "ready-for-human");
+    log(`Issue ${issue.id}: the Review Session on ${branch} returned no valid Findings, so the Gate did not run and the Issue goes to ready-for-human.`);
+    return { outcome: "review-failed", issue, branch, usage };
   }
   const report = findingsForHuman(review.findings);
   if (report) await store.comment(issue, report);
@@ -595,6 +689,57 @@ async function runIssue(issue: Issue, options: IssueContext): Promise<IssueResul
   log(summary(`Issue ${issue.id} is awaiting merge.`, branch, `passed (log: ${gateLog})`, [published, bodyNote, report]));
   return { outcome: "awaiting-merge", issue, branch, review, usage, pullRequest, bodyWriter: written.result };
 }
+
+/**
+ * Runs the Implementer one iteration at a time, up to `maxIterations.implementer`, and stops as soon as an iteration
+ * reports it printed the completion signal. Each further iteration is a fresh session with the same prompt. A resumed
+ * session gets exactly one iteration. The usage is the sum over every iteration, or unknown when any went unreported.
+ */
+async function implement(
+  issue: Issue,
+  options: IssueContext,
+  { model, effort, base, resumeSession }: { model: string; effort: Effort; base: string; resumeSession?: string },
+): Promise<AgentResult> {
+  const { repoDir, config, log } = options;
+  const prompt = buildImplementerPrompt(issue, await readOptional(join(repoDir, "GLOSSARY.md")), config.gate, config.sandbox);
+  const iterations = resumeSession ? 1 : config.maxIterations.implementer;
+  const usages: (TokenUsage | undefined)[] = [];
+  const total = () => (usages.every((u) => u !== undefined) ? sumUsage(usages as TokenUsage[]) : undefined);
+  for (let i = 1; ; i++) {
+    const result = await callAgent(issue, options, {
+      stage: "implementer",
+      prompt: i === 1 && resumeSession ? buildResumePrompt("implementer") : prompt,
+      model,
+      effort,
+      branch: issue.branch,
+      maxIterations: 1,
+      resumeSession: i === 1 ? resumeSession : undefined,
+    });
+    usages.push(result.usage);
+    if (result.kind === "limit-reached") return { ...result, usage: total() };
+    if (result.finished || i >= iterations) {
+      if (!result.finished) log(`Issue ${issue.id}: the Implementer did not print the completion signal in ${i} iteration(s); going on to the Review Session.`);
+      return { ...result, usage: total() };
+    }
+    log(`Issue ${issue.id}: the Implementer did not print the completion signal; starting iteration ${i + 1} of ${iterations} on ${issue.branch} (based on ${base}).`);
+  }
+}
+
+/**
+ * How many commits `branch` already has ahead of `base`, as "N commit(s)", when a fresh start finds finished work
+ * there, as when an Issue whose Implementer already ran is picked again. Undefined when there are none, or when the
+ * tip is the Run's own work-in-progress commit for an Implementer that failed or paused, whose work is unfinished.
+ */
+async function finishedWork(repoDir: string, branch: string, base: string): Promise<string | undefined> {
+  const ahead = Number(await git(repoDir, "rev-list", "--count", `${base}..${branch}`));
+  if (ahead === 0) return undefined;
+  const tip = await git(repoDir, "log", "-1", "--format=%s", branch);
+  if (UNFINISHED_IMPLEMENTER.test(tip)) return undefined;
+  return ahead === 1 ? "1 commit" : `${ahead} commits`;
+}
+
+/** The subject of the commit `commitWorkInProgress` makes when the Implementer fails or pauses. */
+const UNFINISHED_IMPLEMENTER = /^WIP: (Implementer failed|paused .* in the Implementer) \(sandcastle-pro\)$/;
 
 /** The Base Issue whose branch is `base`, for a Stacked Issue; undefined when `base` is the target branch. */
 async function baseIssueOf(base: string, { targetBranch, store }: IssueContext): Promise<StackedOnBaseIssue | undefined> {
@@ -791,10 +936,24 @@ async function recoverFromFailure(issue: Issue, stage: PausableStage, error: unk
     log(`Issue ${issue.id} is paused: the ${stageName} failed and the next Run resumes its session.`);
     return;
   }
-  await commitWorkInProgress(repoDir, branch, `WIP: ${stageName} failed (sandcastle-pro)`);
+  const wip = `WIP: ${stageName} failed (sandcastle-pro)`;
+  await commitWorkInProgress(repoDir, branch, wip);
+  if (stage === "implementer" && !(error instanceof AgentCallError && error.finished)) await markUnfinished(repoDir, branch, baseOf(issue, targetBranch), wip);
   await store.transition(issue, "ready-for-agent");
   const deleted = await deleteBranchIfEmpty(repoDir, branch, baseOf(issue, targetBranch));
   log(`Issue ${issue.id} is back to ready-for-agent: the ${stageName} failed.${deleted ? ` Deleted the empty ${branch}.` : ""}`);
+}
+
+/**
+ * Makes sure a failed Implementer's branch ends in its work-in-progress commit, adding an empty one when the Implementer
+ * had committed everything, so the next Run doesn't take the committed work for finished and skip the Implementer.
+ */
+async function markUnfinished(repoDir: string, branch: string, base: string, message: string): Promise<void> {
+  if (!(await git(repoDir, "branch", "--list", branch))) return;
+  if ((await git(repoDir, "rev-list", "--count", `${base}..${branch}`)) === "0") return;
+  if (UNFINISHED_IMPLEMENTER.test(await git(repoDir, "log", "-1", "--format=%s", branch))) return;
+  const commit = await git(repoDir, "commit-tree", `${branch}^{tree}`, "-p", branch, "-m", message);
+  await git(repoDir, "update-ref", `refs/heads/${branch}`, commit);
 }
 
 /** Pauses the Issue at the usage limit, so the next Run continues the session. */

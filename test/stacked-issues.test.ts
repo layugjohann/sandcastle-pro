@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -842,6 +842,8 @@ describe('Run stacking with "stack": "run"', () => {
   const statusOf = (file: string) => /^Status:\s*(\S+)/m.exec(repo.read(path(file)))?.[1];
   const headerOf = (file: string) => repo.read(path(file)).split(/^## Comments$/m)[0]!;
   const write = (file: string, status: string, extra = "Do it.") => repo.write(path(file), issueFile({ title: file, status, extra }));
+  /** Every Pull Request the fake publisher opens in these tests, reported open, so the Run may stack on it. */
+  const ALL_OPEN = Object.fromEntries([1, 2, 3, 4, 5].map((n) => [`https://github.com/owner/repo/pull/${n}`, "OPEN" as const]));
 
   /** A fake agent whose Implementer commits `<slug>.txt` holding `<slug>-MARKER` on each Issue's branch. */
   function markerAgent(): FakeAgent {
@@ -929,12 +931,56 @@ describe('Run stacking with "stack": "run"', () => {
     expect(output.join("\n")).toContain("Starting Issue 03 on issue/03-third stacked on issue/02-second");
   });
 
+  it("ends with Next steps listing the Pull Requests from the bottom of the Stack, merged with merge commits", async () => {
+    // Issue order differs from Stack order: 03 was published by an earlier Run, so it is at the bottom.
+    write("03-bottom", "ready-for-agent");
+    commitAndPush();
+    const publisher = fakePublisher({ pushFrom: repo.dir, states: ALL_OPEN });
+    await runWorkflow({ repoDir: repo.dir, agent: markerAgent(), publisher, config: runConfig(), count: 1, log });
+    write("01-middle", "ready-for-agent");
+    write("02-top", "ready-for-agent");
+    commitAndPush();
+    output = [];
+
+    await runWorkflow({ repoDir: repo.dir, agent: markerAgent(), publisher, config: runConfig(), count: 2, log });
+
+    expect(output.at(-1)!.split("\n")).toEqual([
+      "Next steps:",
+      "- Merge these Pull Requests from the bottom up, with merge commits:",
+      "  1. Issue 03: https://github.com/owner/repo/pull/1",
+      "  2. Issue 01: https://github.com/owner/repo/pull/2",
+      "  3. Issue 02: https://github.com/owner/repo/pull/3",
+      "- Once those Pull Requests are merged, the next Run marks their Issues done; then run `land-done` again.",
+    ]);
+  });
+
+  it("starts Next steps with land-done when the Run marked a merged Issue done, but not for a Pull Request alone", async () => {
+    write("01-first", "ready-for-agent");
+    write("02-second", "ready-for-agent");
+    commitAndPush();
+    await runWorkflow({ repoDir: repo.dir, agent: markerAgent(), publisher: fakePublisher({ pushFrom: repo.dir }), config: runConfig(), count: 1, log });
+    expect(output.at(-1)).not.toContain("land-done` to Land");
+    mergeOnOrigin(origin, "main", "issue/01-first");
+    output = [];
+    const publisher = fakePublisher({ pushFrom: repo.dir, states: { "https://github.com/owner/repo/pull/1": "MERGED" } });
+
+    await runWorkflow({ repoDir: repo.dir, agent: markerAgent(), publisher, config: runConfig(), count: 1, log });
+
+    expect(output.at(-1)!.split("\n")).toEqual([
+      "Next steps:",
+      "- First run `land-done` to Land Issue 01, which this Run marked done.",
+      "- Merge these Pull Requests from the bottom up, with merge commits:",
+      "  1. Issue 02: https://github.com/owner/repo/pull/1",
+      "- Once those Pull Requests are merged, the next Run marks their Issues done; then run `land-done` again.",
+    ]);
+  });
+
   it("starts a new Run on the unmerged Issue an earlier Run left, across features", async () => {
     write("01-first", "ready-for-agent");
     repo.write(".scratch/other/spec.md", "# Spec: other\n\nSpec body.\n");
     write(".scratch/other/issues/05-other.md", "ready-for-agent");
     commitAndPush();
-    const publisher = fakePublisher({ pushFrom: repo.dir });
+    const publisher = fakePublisher({ pushFrom: repo.dir, states: ALL_OPEN });
 
     await runWorkflow({ repoDir: repo.dir, agent: markerAgent(), publisher, config: runConfig(), count: 1, log });
     expect(statusOf("01-first")).toBe("awaiting-merge");
@@ -966,6 +1012,193 @@ describe('Run stacking with "stack": "run"', () => {
     expect(output.join("\n")).toContain("Starting Issue 02 on issue/02-second\n");
   });
 
+  describe("after the Issue at the top of the Stack is merged", () => {
+    const PR_1 = "https://github.com/owner/repo/pull/1";
+    const FIRST = path("01-first");
+
+    /** Publishes 01, leaving it the top of the Stack with 02 ready to stack on it. */
+    async function publishFirst(): Promise<void> {
+      write("01-first", "ready-for-agent");
+      write("02-second", "ready-for-agent");
+      commitAndPush();
+      await runWorkflow({
+        repoDir: repo.dir,
+        agent: markerAgent(),
+        publisher: fakePublisher({ pushFrom: repo.dir, states: ALL_OPEN }),
+        config: runConfig(),
+        count: 1,
+        log,
+      });
+      expect(statusOf("01-first")).toBe("awaiting-merge");
+      output = [];
+    }
+
+    /** Fixes 01's branch on `origin` by hand, as the human did for Issue 08: `main` merged in, a code fix and an Issue-file edit. */
+    function fixFirstOnOrigin(): void {
+      const clone = mkdtempSync(join(tmpdir(), "sandcastle-pro-clone-"));
+      try {
+        git(clone, "clone", "-q", origin, ".");
+        git(clone, "config", "user.email", "test@example.com");
+        git(clone, "config", "user.name", "Test");
+        git(clone, "config", "commit.gpgsign", "false");
+        git(clone, "checkout", "-q", "issue/01-first");
+        git(clone, "merge", "-q", "--no-ff", "-m", "Merge main", "origin/main");
+        writeFileSync(join(clone, "fix.txt"), "fixed by hand\n");
+        writeFileSync(join(clone, FIRST), `${readFileSync(join(clone, FIRST), "utf8")}\nFIXED BY HAND\n`);
+        git(clone, "add", "-A");
+        git(clone, "commit", "-q", "-m", "Fix by hand");
+        git(clone, "push", "-q", "origin", "issue/01-first");
+      } finally {
+        rmSync(clone, { recursive: true, force: true });
+      }
+    }
+
+    /** Runs one Issue with 01's Pull Request in `state`, and a Gate that needs `file` in the branch. */
+    function runNext(states: Record<string, "OPEN" | "MERGED" | "CLOSED">, file = "01-first.txt") {
+      const publisher = fakePublisher({ pushFrom: repo.dir, states });
+      const agent = markerAgent();
+      const run = runWorkflow({ repoDir: repo.dir, agent, publisher, config: runConfig([`test -f ${file}`]), count: 1, log });
+      return { publisher, agent, run };
+    }
+
+    it("marks it done and starts the next Issue from the target branch when its local branch was deleted, as with Issue 04", async () => {
+      await publishFirst();
+      mergeOnOrigin(origin, "main", "issue/01-first");
+      // GitHub deletes the head branch on merge, and the human deleted the local one.
+      git(repo.dir, "push", "-q", "origin", "--delete", "issue/01-first");
+      git(repo.dir, "branch", "-D", "issue/01-first");
+
+      const { publisher, run } = runNext({ [PR_1]: "MERGED" });
+      const result = await run;
+
+      expect(statusOf("01-first")).toBe("done");
+      expect(result.issues.map((r) => [r.issue.id, r.outcome])).toEqual([["02", "awaiting-merge"]]);
+      expect(publisher.published.map((p) => [p.branch, p.base])).toEqual([["issue/02-second", "main"]]);
+      expect(headerOf("02-second")).not.toContain("Stacked on:");
+      expect(git(repo.dir, "show", "issue/02-second:01-first.txt")).toBe("01-first-MARKER");
+      expect(output.join("\n")).not.toMatch(/Warning/);
+      expect(output.join("\n")).toContain(`Issue 01 is done: its Pull Request ${PR_1} is merged.`);
+    });
+
+    it("marks it done and starts the next Issue from the target branch when its Issue file differs from the branch's copy, as with Issue 08", async () => {
+      await publishFirst();
+      fixFirstOnOrigin();
+      mergeOnOrigin(origin, "main", "issue/01-first");
+      repo.write(FIRST, `${repo.read(FIRST)}\nA HUMAN NOTE\n`);
+
+      const { publisher, run } = runNext({ [PR_1]: "MERGED" }, "fix.txt");
+      const result = await run;
+
+      expect(statusOf("01-first")).toBe("done");
+      expect(repo.read(FIRST)).toContain("FIXED BY HAND");
+      expect(result.issues.map((r) => [r.issue.id, r.outcome])).toEqual([["02", "awaiting-merge"]]);
+      expect(publisher.published.map((p) => [p.branch, p.base])).toEqual([["issue/02-second", "main"]]);
+      expect(headerOf("02-second")).not.toContain("Stacked on:");
+      expect(output.join("\n")).not.toMatch(/Warning/);
+    });
+
+    it("never stacks on it when the Run can't catch up, and warns naming it and why", async () => {
+      await publishFirst();
+      mergeOnOrigin(origin, "main", "issue/01-first");
+      // A local commit on main makes the fast-forward impossible, so 01 stays awaiting-merge.
+      repo.write("diverged.txt", "local\n");
+      repo.commitAll("diverge");
+
+      const { agent, run } = runNext({ [PR_1]: "MERGED" });
+      const result = await run;
+
+      expect(statusOf("01-first")).toBe("awaiting-merge");
+      expect(result.issues).toEqual([]);
+      expect(agent.calls).toHaveLength(0);
+      expect(statusOf("02-second")).toBe("ready-for-agent");
+      expect(headerOf("02-second")).not.toContain("Stacked on:");
+      expect(git(repo.dir, "branch", "--list", "issue/02-second")).toBe("");
+      expect(output.join("\n")).toContain(
+        `Warning: Issue 02 would be stacked on Issue 01's branch issue/01-first, but its Pull Request ${PR_1} is already merged into main`,
+      );
+    });
+
+    it("never stacks on it when its Pull Request's state can't be read, and warns naming it and the reason", async () => {
+      await publishFirst();
+
+      const { agent, run } = runNext({});
+      const result = await run;
+
+      expect(result.issues).toEqual([]);
+      expect(agent.calls).toHaveLength(0);
+      expect(git(repo.dir, "branch", "--list", "issue/02-second")).toBe("");
+      const text = output.join("\n");
+      expect(text).toContain(`Warning: could not read the state of Issue 01's Pull Request ${PR_1}`);
+      expect(text).toContain(
+        `Warning: Issue 02 would be stacked on Issue 01's branch issue/01-first, but the Run could not tell whether its Pull Request ${PR_1} is merged (gh: could not resolve ${PR_1})`,
+      );
+    });
+
+    it("never stacks on it when its Pull Request was closed, and starts the next Issue from the target branch", async () => {
+      await publishFirst();
+
+      const { publisher, run } = runNext({ [PR_1]: "CLOSED" }, "README.md");
+      const result = await run;
+
+      expect(statusOf("01-first")).toBe("wontfix");
+      expect(result.issues.map((r) => [r.issue.id, r.outcome])).toEqual([["02", "awaiting-merge"]]);
+      expect(publisher.published.map((p) => [p.branch, p.base])).toEqual([["issue/02-second", "main"]]);
+      expect(() => git(repo.dir, "show", "issue/02-second:01-first.txt")).toThrow();
+    });
+  });
+
+  it("keeps a Base Issue marked done but not yet Landed, and doesn't stack on it, when the Issue stacked on it is merged in a later Run", async () => {
+    const PR_1 = "https://github.com/owner/repo/pull/1";
+    const PR_2 = "https://github.com/owner/repo/pull/2";
+    write("01-first", "ready-for-agent");
+    write("02-second", "ready-for-agent");
+    commitAndPush();
+    await runWorkflow({ repoDir: repo.dir, agent: markerAgent(), publisher: fakePublisher({ pushFrom: repo.dir, states: ALL_OPEN }), config: runConfig(), count: 2, log });
+    expect(headerOf("02-second")).toMatch(/^Stacked on: issue\/01-first$/m);
+    mergeOnOrigin(origin, "main", "issue/01-first");
+    const states = { [PR_1]: "MERGED" as const, [PR_2]: "OPEN" as const };
+    await runWorkflow({ repoDir: repo.dir, agent: markerAgent(), publisher: fakePublisher({ pushFrom: repo.dir, states }), config: runConfig(), count: 1, log });
+    expect(statusOf("01-first")).toBe("done");
+    // The human merges 02 next, before Landing 01's `done` file, and writes a new Issue.
+    mergeOnOrigin(origin, "main", "issue/02-second");
+    write("03-third", "ready-for-agent");
+    output = [];
+    const publisher = fakePublisher({ pushFrom: repo.dir, states: { [PR_1]: "MERGED", [PR_2]: "MERGED" } });
+
+    const result = await runWorkflow({ repoDir: repo.dir, agent: markerAgent(), publisher, config: runConfig(), count: 1, log });
+
+    expect(statusOf("01-first")).toBe("done");
+    expect(statusOf("02-second")).toBe("done");
+    expect(result.issues.map((r) => [r.issue.id, r.outcome])).toEqual([["03", "awaiting-merge"]]);
+    expect(publisher.published.map((p) => [p.branch, p.base])).toEqual([["issue/03-third", "main"]]);
+    expect(output.join("\n")).not.toMatch(/Warning|Note/);
+  });
+
+  it("never stacks on a top whose Pull Request was merged into its own Base Issue's branch", async () => {
+    branchWithWork("01-first");
+    branchWithWork("02-second", "issue/01-first");
+    write("01-first", "awaiting-merge", "Pull Request: https://github.com/owner/repo/pull/1\n\nDo it.");
+    write("02-second", "awaiting-merge", "Pull Request: https://github.com/owner/repo/pull/2\nStacked on: issue/01-first\n\nDo it.");
+    write("03-third", "ready-for-agent");
+    commitAndPush();
+    const agent = markerAgent();
+    const publisher = fakePublisher({
+      states: {
+        "https://github.com/owner/repo/pull/1": "OPEN",
+        "https://github.com/owner/repo/pull/2": { state: "MERGED", base: "issue/01-first" },
+      },
+    });
+
+    const result = await runWorkflow({ repoDir: repo.dir, agent, publisher, config: runConfig(), count: 1, log });
+
+    expect(result.issues).toEqual([]);
+    expect(agent.calls).toHaveLength(0);
+    expect(git(repo.dir, "branch", "--list", "issue/03-third")).toBe("");
+    expect(output.join("\n")).toContain(
+      "Warning: Issue 03 would be stacked on Issue 02's branch issue/02-second, but its Pull Request https://github.com/owner/repo/pull/2 is already merged into issue/01-first",
+    );
+  });
+
   it("picks nothing when the Stack has two tops, and names both", async () => {
     write("01-first", "awaiting-merge", "Pull Request: https://github.com/owner/repo/pull/1\n\nDo it.");
     write("02-second", "awaiting-merge", "Pull Request: https://github.com/owner/repo/pull/2\n\nDo it.");
@@ -995,7 +1228,7 @@ describe('Run stacking with "stack": "run"', () => {
     write("02-second", "awaiting-merge", "Stacked on: issue/01-first\n\nDo it.");
     write("03-third", "ready-for-agent", "Blocked by: 01, 02\n\nDo it.");
     commitAndPush();
-    const publisher = fakePublisher({ pushFrom: repo.dir });
+    const publisher = fakePublisher({ pushFrom: repo.dir, states: ALL_OPEN });
 
     const result = await runWorkflow({ repoDir: repo.dir, agent: markerAgent(), publisher, config: runConfig(), count: 1, log });
 
@@ -1044,7 +1277,7 @@ describe('Run stacking with "stack": "run"', () => {
     write("03-third", "ready-for-agent");
     commitAndPush();
     const failSecond = runConfig(['test "$(git branch --show-current)" != issue/02-second']);
-    const publisher = fakePublisher({ pushFrom: repo.dir });
+    const publisher = fakePublisher({ pushFrom: repo.dir, states: ALL_OPEN });
 
     const first = await runWorkflow({ repoDir: repo.dir, agent: markerAgent(), publisher, config: failSecond, count: 3, log });
     expect(first.issues.map((r) => [r.issue.id, r.outcome])).toEqual([
@@ -1077,7 +1310,7 @@ describe('Run stacking with "stack": "run"', () => {
     write("04-fourth", "ready-for-agent");
     commitAndPush();
     const failSecond = runConfig(['test "$(git branch --show-current)" != issue/02-second']);
-    const publisher = fakePublisher({ pushFrom: repo.dir });
+    const publisher = fakePublisher({ pushFrom: repo.dir, states: ALL_OPEN });
     await runWorkflow({ repoDir: repo.dir, agent: markerAgent(), publisher, config: failSecond, count: 3, log });
     expect(statusOf("02-second")).toBe("ready-for-human");
     await runWorkflow({ repoDir: repo.dir, agent: markerAgent(), publisher, config: runConfig(), count: 1, log });
@@ -1114,7 +1347,7 @@ describe('Run stacking with "stack": "run"', () => {
     write("02-second", "ready-for-agent");
     commitAndPush();
     const failSecond = runConfig(['test "$(git branch --show-current)" != issue/02-second']);
-    const publisher = fakePublisher({ pushFrom: repo.dir });
+    const publisher = fakePublisher({ pushFrom: repo.dir, states: ALL_OPEN });
     await runWorkflow({ repoDir: repo.dir, agent: markerAgent(), publisher, config: failSecond, count: 2, log });
     expect(statusOf("02-second")).toBe("ready-for-human");
     setStatus("02-second", "ready-for-agent");

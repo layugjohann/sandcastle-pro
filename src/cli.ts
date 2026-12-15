@@ -12,9 +12,11 @@ const USAGE = `Usage: npx sandcastle-pro init [--gate CMD ...] [--sandbox native
        npx sandcastle-pro run [--count N]
 
   init   Make this project ready for Runs. Never overwrites an existing file.
+         Checks Node, git and gh, naming each fix, and ends with the steps still left to do.
          Detects Gate commands from package scripts, Python project config and Makefile targets,
          and asks you to confirm or edit them. When origin is on GitHub and gh is logged in,
-         offers to publish each Issue that passes the Gate as a Pull Request.
+         offers to publish each Issue that passes the Gate as a Pull Request. Without .sandcastle/.env,
+         offers to run claude setup-token and save the token there.
          --gate CMD          a Gate command instead of the detected ones; repeat for each, in the order they run
          --non-interactive   never ask: use the detected Gate commands (also the default without a terminal)
          --sandbox native    Seatbelt on macOS, bubblewrap on Linux (the default there)
@@ -44,7 +46,7 @@ async function main(argv: string[]): Promise<number> {
   const auth = resolveAuth(repoDir);
   const agent = createSandcastleAgent({ repoDir, sandbox: config.sandbox, auth });
   const result = await runWorkflow({ repoDir, agent, config, count });
-  return result.issues.some((r) => r.outcome === "gate-failed" || r.outcome === "critical-unfixed" || r.outcome === "base-missing" || r.outcome === "base-moved") ? 1 : 0;
+  return result.issues.some((r) => r.outcome === "gate-failed" || r.outcome === "critical-unfixed" || r.outcome === "review-failed" || r.outcome === "base-missing" || r.outcome === "base-moved") ? 1 : 0;
 }
 
 async function init(args: string[]): Promise<number> {

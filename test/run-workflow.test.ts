@@ -1,11 +1,12 @@
-import { chmodSync, existsSync, readdirSync } from "node:fs";
+import { chmodSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { loadCodingStandards, PERSONAL_CODING_STANDARDS, PROJECT_CODING_STANDARDS, runWorkflow } from "../src/index.js";
+import { type Agent, type Config, type DeleteHeadBranches, type StackMode, loadCodingStandards, PERSONAL_CODING_STANDARDS, PROJECT_CODING_STANDARDS, runWorkflow } from "../src/index.js";
 import {
   configWithGate,
   createTempRepo,
   fakeAgent,
+  fakePublisher,
   git,
   issueFile,
   useTempHome,
@@ -71,7 +72,8 @@ describe("Run Workflow", () => {
     expect(call.prompt).toContain("true\ntest -f feature.txt");
     expect(call.model).toBe("claude-opus-5-5");
     expect(call.effort).toBe("medium");
-    expect(call.maxIterations).toBe(3);
+    // The Run drives the Implementer's iterations itself, one Sandcastle iteration per call.
+    expect(call.maxIterations).toBe(1);
 
     expect(output.join("\n")).toContain("issue/02-later-work");
   });
@@ -114,6 +116,33 @@ describe("Run Workflow", () => {
 
     expect(result.issues.map((r) => r.outcome)).toEqual(["awaiting-merge"]);
     expect(statusOf(repo, "01-only.md")).toBe("awaiting-merge");
+  });
+
+  it("tells both stages where scratch files go and to leave browser checks to the human under the native sandbox, and neither under Docker", async () => {
+    for (const sandbox of ["native", "docker"] as const) {
+      const file = `01-${sandbox}.md`;
+      repo.write(`${ISSUES}/${file}`, issueFile({ title: `01: ${sandbox}`, status: "ready-for-agent" }));
+      repo.commitAll(`add ${sandbox} issue`);
+
+      const agent = fakeAgent(repo.dir);
+      await runWorkflow({ repoDir: repo.dir, agent, config: { ...configWithGate(["true"]), sandbox }, log });
+
+      expect(agent.calls.map((c) => c.stage)).toEqual(["implementer", "review-session"]);
+      for (const { prompt } of agent.calls) {
+        if (sandbox === "native") {
+          expect(prompt).toMatch(/^## Sandbox$/m);
+          expect(prompt).toContain("$TMPDIR");
+          expect(prompt).toMatch(/browsers can't launch/i);
+          expect(prompt).toMatch(/visual checks to the human.*say so/i);
+        } else {
+          expect(prompt).not.toMatch(/^## Sandbox$/m);
+          expect(prompt).not.toMatch(/browser/i);
+        }
+      }
+      // Out of the way, so the next sandbox's Run picks its own Issue.
+      repo.write(`${ISSUES}/${file}`, issueFile({ title: `01: ${sandbox}`, status: "done" }));
+      repo.commitAll(`finish ${sandbox} issue`);
+    }
   });
 
   it("moves an Issue that fails the Gate to ready-for-human with the output in its comments, keeping its branch", async () => {
@@ -290,6 +319,117 @@ describe("Run Workflow", () => {
   });
 });
 
+describe("Next steps at the end of a Run", () => {
+  let repo: TempRepo;
+  let output: string[];
+  const log = (line: string) => output.push(line);
+  const nextSteps = () => output.at(-1)!;
+
+  beforeEach(() => {
+    repo = createTempRepo();
+    output = [];
+    repo.write(".scratch/feature/spec.md", "# Spec: feature\n");
+  });
+  afterEach(() => repo.cleanup());
+
+  it("with stacking off, lists the Pull Requests in Issue order without the bottom-up wording, after the usage", async () => {
+    repo.write(`${ISSUES}/01-first.md`, issueFile({ title: "01", status: "ready-for-agent" }));
+    repo.write(`${ISSUES}/02-second.md`, issueFile({ title: "02", status: "ready-for-agent" }));
+    repo.commitAll("add issues");
+    const config = { ...configWithGate(["true"]), pullRequest: true };
+
+    await runWorkflow({ repoDir: repo.dir, agent: fakeAgent(repo.dir), publisher: fakePublisher(), config, count: 2, log });
+
+    expect(output.at(-2)).toMatch(/^Usage this Run:/);
+    expect(nextSteps().split("\n")).toEqual([
+      "Next steps:",
+      "- Merge these Pull Requests:",
+      "  1. Issue 01: https://github.com/owner/repo/pull/1",
+      "  2. Issue 02: https://github.com/owner/repo/pull/2",
+      "- Once those Pull Requests are merged, the next Run marks their Issues done; then run `land-done` again.",
+    ]);
+    expect(nextSteps()).not.toContain("land-done` to Land");
+  });
+
+  it("without pullRequest, lists the branches to merge in place of Pull Request URLs", async () => {
+    repo.write(`${ISSUES}/01-first.md`, issueFile({ title: "01", status: "ready-for-agent" }));
+    repo.commitAll("add issues");
+
+    await runWorkflow({ repoDir: repo.dir, agent: fakeAgent(repo.dir), config: configWithGate(["true"]), log });
+
+    expect(nextSteps().split("\n")).toEqual([
+      "Next steps:",
+      "- Merge these branches into main:",
+      "  1. Issue 01: `issue/01-first`",
+      "- Once those branches are merged, the next Run marks their Issues done; then run `land-done` again.",
+    ]);
+  });
+
+  it("names a stopped Issue with its status and what to do, and starts with land-done for an Issue the Run marked done", async () => {
+    repo.write(`${ISSUES}/01-merged.md`, issueFile({ title: "01", status: "awaiting-merge" }));
+    repo.write(`${ISSUES}/02-broken.md`, issueFile({ title: "02", status: "ready-for-agent" }));
+    repo.commitAll("add issues");
+    git(repo.dir, "checkout", "-q", "-b", "issue/01-merged");
+    repo.write("merged.txt", "work\n");
+    repo.commitAll("work");
+    git(repo.dir, "checkout", "-q", "main");
+    git(repo.dir, "merge", "-q", "--no-ff", "-m", "merge", "issue/01-merged");
+
+    const result = await runWorkflow({ repoDir: repo.dir, agent: fakeAgent(repo.dir), config: configWithGate(["false"]), log });
+
+    expect(result.done.map((i) => i.id)).toEqual(["01"]);
+    expect(nextSteps().split("\n")).toEqual([
+      "Next steps:",
+      "- First run `land-done` to Land Issue 01, which this Run marked done.",
+      "- Issue 02 is ready-for-human: fix by hand, or edit the Issue and set `ready-for-agent`.",
+    ]);
+  });
+
+  it("names paused and needs-info Issues with what to do", async () => {
+    repo.write(`${ISSUES}/01-unclear.md`, issueFile({ title: "01", status: "ready-for-agent" }));
+    repo.write(`${ISSUES}/02-long.md`, issueFile({ title: "02", status: "ready-for-agent" }));
+    repo.commitAll("add issues");
+    const unclear = fakeAgent(repo.dir, { review: { review: { specDisagreements: ["The Spec contradicts itself."] } } });
+    const limited = fakeAgent(repo.dir, { limit: { stage: "implementer", sessionId: "s-1" } });
+    const agent = { run: (call: Parameters<typeof unclear.run>[0]) => (call.branch === "issue/01-unclear" ? unclear : limited).run(call) };
+
+    await runWorkflow({ repoDir: repo.dir, agent, config: configWithGate(["true"]), count: 2, log });
+
+    expect(nextSteps().split("\n")).toEqual([
+      "Next steps:",
+      "- Issue 01 is needs-info: fix the Spec or the Issue.",
+      "- Issue 02 is paused: run again after the usage window resets.",
+    ]);
+  });
+
+  it("prints Nothing to do, then the land-done reminder, when the Run only caught up", async () => {
+    repo.write(`${ISSUES}/01-merged.md`, issueFile({ title: "01", status: "awaiting-merge" }));
+    repo.write(`${ISSUES}/02-merged.md`, issueFile({ title: "02", status: "awaiting-merge" }));
+    repo.commitAll("add issues");
+    for (const branch of ["issue/01-merged", "issue/02-merged"]) {
+      git(repo.dir, "checkout", "-q", "-b", branch);
+      repo.write(`${branch.replace("/", "-")}.txt`, "work\n");
+      repo.commitAll("work");
+      git(repo.dir, "checkout", "-q", "main");
+      git(repo.dir, "merge", "-q", "--no-ff", "-m", "merge", branch);
+    }
+
+    await runWorkflow({ repoDir: repo.dir, agent: fakeAgent(repo.dir), config: configWithGate(["true"]), log });
+
+    expect(nextSteps().split("\n")).toEqual([
+      "Next steps:",
+      "- Nothing to do.",
+      "- Run `land-done` to Land Issues 01, 02, which this Run marked done.",
+    ]);
+  });
+
+  it("prints only Nothing to do when nothing was caught up", async () => {
+    await runWorkflow({ repoDir: repo.dir, agent: fakeAgent(repo.dir), config: configWithGate(["true"]), log });
+
+    expect(nextSteps()).toBe("Next steps:\n- Nothing to do.");
+  });
+});
+
 describe("Blocked Issues and merge detection", () => {
   let repo: TempRepo;
   let output: string[];
@@ -418,6 +558,28 @@ describe("Review Session", () => {
       "fake agent: fix critical finding",
       "fake agent: implement issue",
     ]);
+  });
+
+  it("classifies any behaviour other than intended, and any ADR or glossary contradiction, as Critical", async () => {
+    repo.write("GLOSSARY.md", "# Glossary\n\nREVIEW-GLOSSARY-MARKER\n");
+    repo.commitAll("add glossary");
+    const agent = fakeAgent(repo.dir);
+
+    await runWorkflow({ repoDir: repo.dir, agent, config: configWithGate(["true"]), log });
+
+    const review = agent.calls.find((c) => c.stage === "review-session")!.prompt;
+    // The behaviour test: what a user or caller sees, however small, is Critical.
+    expect(review).toMatch(/user or caller/i);
+    // Contradicting an ADR or a glossary definition is Critical; an Avoid word in a name is not.
+    expect(review).toMatch(/\bADR\b/);
+    expect(review).toMatch(/glossary definition/i);
+    expect(review).toMatch(/_Avoid_/);
+    expect(review).toMatch(/behaves correctly/i);
+    // The tiebreak.
+    expect(review).toMatch(/might be either/i);
+    // The glossary is inlined; the ADRs are named by path.
+    expect(review).toContain("REVIEW-GLOSSARY-MARKER");
+    expect(review).toContain("`docs/adr/`");
   });
 
   it("names each configured Gate command in its prompt and says the Run runs the Gate itself", async () => {
@@ -581,12 +743,40 @@ describe("Review Session", () => {
     const agent = fakeAgent(repo.dir, { review: { noFindings: true } });
     const gateRan = join(repo.dir, "gate-ran");
 
-    await expect(runWorkflow({ repoDir: repo.dir, agent, config: configWithGate([`touch ${gateRan}`]), log })).rejects.toThrow(
-      /Review Session/,
-    );
+    const result = await runWorkflow({ repoDir: repo.dir, agent, config: configWithGate([`touch ${gateRan}`]), log });
 
+    expect(result.issues.map((r) => r.outcome)).toEqual(["review-failed"]);
     expect(existsSync(gateRan)).toBe(false);
-    expect(statusOf(repo, "01-only.md")).not.toBe("awaiting-merge");
+    expect(statusOf(repo, "01-only.md")).toBe("ready-for-human");
+    expect(repo.read(`${ISSUES}/01-only.md`)).toMatch(/\*\*Review Session failed\*\*: .*without a valid fenced `json` block of Findings.*The Gate did not run/);
+  });
+
+  it("sends an Issue whose Review Session returns no Findings to ready-for-human and goes on to the next Issue", async () => {
+    repo.write(`${ISSUES}/02-next.md`, issueFile({ title: "02: Next", status: "ready-for-agent" }));
+    repo.commitAll("add second issue");
+    const agent = fakeAgent(repo.dir, { review: { noFindings: "issue/01-only" } });
+    const gateRuns = join(repo.dir, "gate-runs");
+    const publisher = fakePublisher();
+
+    const result = await runWorkflow({
+      repoDir: repo.dir,
+      agent,
+      publisher,
+      config: { ...configWithGate([`echo ran >> ${gateRuns}`]), pullRequest: true },
+      count: 2,
+      log,
+    });
+
+    expect(result.issues.map((r) => [r.issue.id, r.outcome])).toEqual([
+      ["01", "review-failed"],
+      ["02", "awaiting-merge"],
+    ]);
+    // The Gate ran once: for Issue 02, never on the failed review.
+    expect(readFileSync(gateRuns, "utf8")).toBe("ran\n");
+    expect(publisher.published.map((p) => p.branch)).toEqual(["issue/02-next"]);
+    expect(statusOf(repo, "01-only.md")).toBe("ready-for-human");
+    expect(statusOf(repo, "02-next.md")).toBe("awaiting-merge");
+    expect(output.join("\n")).toMatch(/Issue 01: the Review Session on issue\/01-only returned no valid Findings/);
   });
 });
 
@@ -657,7 +847,7 @@ describe("Usage report", () => {
   it("records usage on the Issue when the Review Session returns no Findings", async () => {
     const agent = fakeAgent(repo.dir, { usage, review: { noFindings: true } });
 
-    await expect(runWorkflow({ repoDir: repo.dir, agent, config: configWithGate(["true"]), log })).rejects.toThrow();
+    await runWorkflow({ repoDir: repo.dir, agent, config: configWithGate(["true"]), log });
 
     expect(usageLine("01-only.md")).toContain("Implementer 1,200 input");
   });
@@ -859,5 +1049,186 @@ describe("Pause and resume at the usage limit", () => {
     expect(statusOf(repo, "01-first.md")).toBe("paused");
     expect(header("01-first.md")).toContain("sess-broken");
     expect(header("01-first.md")).toMatch(/Review Session/);
+  });
+});
+
+describe("Finished work isn't re-implemented", () => {
+  let repo: TempRepo;
+  let output: string[];
+  const log = (line: string) => output.push(line);
+  const usage = { implementer: { inputTokens: 100, outputTokens: 50, cacheCreationTokens: 10, cacheReadTokens: 1000 } };
+
+  function withImplementerIterations(implementer: number) {
+    const config = configWithGate(["true"]);
+    return { ...config, maxIterations: { ...config.maxIterations, implementer } };
+  }
+
+  beforeEach(() => {
+    repo = createTempRepo();
+    output = [];
+    repo.write(`${ISSUES}/01-only.md`, issueFile({ title: "01: Only", status: "ready-for-agent" }));
+    repo.commitAll("add issue");
+  });
+  afterEach(() => repo.cleanup());
+
+  it("does not call the Implementer again once it reports completion, though more iterations are allowed", async () => {
+    const agent = fakeAgent(repo.dir);
+
+    const result = await runWorkflow({ repoDir: repo.dir, agent, config: withImplementerIterations(3), log });
+
+    expect(result.issues.map((r) => r.outcome)).toEqual(["awaiting-merge"]);
+    expect(agent.calls.map((c) => c.stage)).toEqual(["implementer", "review-session"]);
+  });
+
+  it("starts a fresh Implementer iteration with the same prompt only while the completion signal is missing, and sums their usage", async () => {
+    const agent = fakeAgent(repo.dir, { unfinished: 1, usage });
+
+    const result = await runWorkflow({ repoDir: repo.dir, agent, config: withImplementerIterations(3), log });
+
+    expect(result.issues.map((r) => r.outcome)).toEqual(["awaiting-merge"]);
+    expect(agent.calls.map((c) => [c.stage, c.resumeSession])).toEqual([
+      ["implementer", undefined],
+      ["implementer", undefined],
+      ["review-session", undefined],
+    ]);
+    expect(agent.calls[1]!.prompt).toBe(agent.calls[0]!.prompt);
+    expect(output.join("\n")).toContain("Issue 01: Usage: Implementer 200 input, 100 output, 20 cache creation, 2,000 cache read;");
+    expect(output.join("\n")).toMatch(/did not print the completion signal; starting iteration 2 of 3/);
+  });
+
+  it("stops at maxIterations.implementer when the completion signal never comes", async () => {
+    const agent = fakeAgent(repo.dir, { unfinished: 10 });
+
+    await runWorkflow({ repoDir: repo.dir, agent, config: withImplementerIterations(2), log });
+
+    expect(agent.calls.map((c) => c.stage)).toEqual(["implementer", "implementer", "review-session"]);
+    expect(output.join("\n")).toMatch(/did not print the completion signal in 2 iteration\(s\)/);
+  });
+
+  it("skips the Implementer and goes straight to the Review Session and Gate when a picked-again Issue's branch already has commits", async () => {
+    git(repo.dir, "branch", "issue/01-only");
+    git(repo.dir, "checkout", "-q", "issue/01-only");
+    repo.write("feature.txt", "implemented\n");
+    repo.commitAll("earlier Implementer: implement issue");
+    git(repo.dir, "checkout", "-q", "main");
+    const gateRan = join(repo.dir, "gate-ran");
+    const agent = fakeAgent(repo.dir);
+
+    const result = await runWorkflow({ repoDir: repo.dir, agent, config: configWithGate([`touch ${gateRan}`, "test -f feature.txt"]), log });
+
+    expect(result.issues.map((r) => r.outcome)).toEqual(["awaiting-merge"]);
+    expect(agent.calls.map((c) => c.stage)).toEqual(["review-session"]);
+    expect(existsSync(gateRan)).toBe(true);
+    expect(repo.read(`${ISSUES}/01-only.md`)).toMatch(/Implementer skipped.*1 commit ahead of main/);
+    expect(output.join("\n")).toMatch(/Issue 01: .*skips the Implementer/);
+    expect(result.issues[0]!.usage).not.toHaveProperty("implementer");
+  });
+
+  it("still runs the Implementer when the branch ends in the work in progress of a failed Implementer", async () => {
+    const failing = fakeAgent(repo.dir, { fail: { stage: "implementer", wip: { "half.txt": "half\n" } } });
+    await expect(runWorkflow({ repoDir: repo.dir, agent: failing, config: configWithGate(["true"]), log })).rejects.toThrow();
+    expect(statusOf(repo, "01-only.md")).toBe("ready-for-agent");
+    const agent = fakeAgent(repo.dir);
+
+    await runWorkflow({ repoDir: repo.dir, agent, config: configWithGate(["true"]), log });
+
+    expect(agent.calls.map((c) => c.stage)).toEqual(["implementer", "review-session"]);
+  });
+
+  it("still runs the Implementer when a failed Implementer had committed all its work without printing the completion signal", async () => {
+    const failing = fakeAgent(repo.dir, { fail: { stage: "implementer", committed: { "half.txt": "half\n" } } });
+    await expect(runWorkflow({ repoDir: repo.dir, agent: failing, config: configWithGate(["true"]), log })).rejects.toThrow();
+    expect(statusOf(repo, "01-only.md")).toBe("ready-for-agent");
+    const agent = fakeAgent(repo.dir);
+
+    await runWorkflow({ repoDir: repo.dir, agent, config: configWithGate(["true"]), log });
+
+    expect(agent.calls.map((c) => c.stage)).toEqual(["implementer", "review-session"]);
+  });
+
+  it("skips the Implementer when a failed Implementer had printed the completion signal before failing", async () => {
+    const failing = fakeAgent(repo.dir, { fail: { stage: "implementer", committed: { "feature.txt": "implemented\n" }, finished: true } });
+    await expect(runWorkflow({ repoDir: repo.dir, agent: failing, config: configWithGate(["true"]), log })).rejects.toThrow();
+    const agent = fakeAgent(repo.dir);
+
+    await runWorkflow({ repoDir: repo.dir, agent, config: configWithGate(["true"]), log });
+
+    expect(agent.calls.map((c) => c.stage)).toEqual(["review-session"]);
+  });
+});
+
+describe("The delete-head-branches warning", () => {
+  let repo: TempRepo;
+  let output: string[];
+  const log = (line: string) => output.push(line);
+
+  beforeEach(() => {
+    repo = createTempRepo();
+    output = [];
+    repo.write(".scratch/feature/spec.md", "# Spec: feature\n\nSpec body.\n");
+    repo.write(`${ISSUES}/01-first.md`, issueFile({ title: "01: First", status: "ready-for-agent" }));
+    repo.commitAll("add issues");
+  });
+  afterEach(() => repo.cleanup());
+
+  function config(stack: StackMode): Config {
+    return { ...configWithGate(["true"]), pullRequest: true, stack };
+  }
+
+  /** Runs one Issue, returning the Publisher and how many log lines there were when the Implementer started. */
+  async function run(stack: StackMode, setting: DeleteHeadBranches) {
+    const publisher = fakePublisher({ deletesHeadBranches: setting });
+    const inner = fakeAgent(repo.dir);
+    let linesAtFirstCall: number | undefined;
+    const agent: Agent = {
+      run(call) {
+        linesAtFirstCall ??= output.length;
+        return inner.run(call);
+      },
+    };
+    const result = await runWorkflow({ repoDir: repo.dir, agent, publisher, config: config(stack), log });
+    return { publisher, result, linesAtFirstCall };
+  }
+
+  const warnings = () => output.filter((line) => line.includes("Automatically delete head branches"));
+
+  it.each([true, "run"] as const)("with stack %s and the setting off, warns before any Issue is built, then carries on", async (stack) => {
+    const { publisher, result, linesAtFirstCall } = await run(stack, "off");
+
+    expect(publisher.deleteHeadBranchesReads).toBe(1);
+    expect(warnings()).toHaveLength(1);
+    const warning = warnings()[0]!;
+    expect(warning).toMatch(/off/);
+    expect(warning).toContain("Settings → General → Pull Requests");
+    expect(output.indexOf(warning)).toBeLessThan(linesAtFirstCall!);
+    expect(result.issues.map((r) => r.outcome)).toEqual(["awaiting-merge"]);
+  });
+
+  it("with stacking on and the setting on, says nothing about it", async () => {
+    const { publisher, result } = await run("run", "on");
+
+    expect(publisher.deleteHeadBranchesReads).toBe(1);
+    expect(warnings()).toEqual([]);
+    expect(result.issues.map((r) => r.outcome)).toEqual(["awaiting-merge"]);
+  });
+
+  it("with stacking on and the setting unknown, logs that it couldn't check, then carries on", async () => {
+    const { publisher, result, linesAtFirstCall } = await run(true, "unknown");
+
+    expect(publisher.deleteHeadBranchesReads).toBe(1);
+    expect(warnings()).toHaveLength(1);
+    const warning = warnings()[0]!;
+    expect(warning).toMatch(/couldn't check/);
+    expect(warning).toContain("Settings → General → Pull Requests");
+    expect(output.indexOf(warning)).toBeLessThan(linesAtFirstCall!);
+    expect(result.issues.map((r) => r.outcome)).toEqual(["awaiting-merge"]);
+  });
+
+  it("with stack false, never reads the setting", async () => {
+    const { publisher, result } = await run(false, "off");
+
+    expect(publisher.deleteHeadBranchesReads).toBe(0);
+    expect(warnings()).toEqual([]);
+    expect(result.issues.map((r) => r.outcome)).toEqual(["awaiting-merge"]);
   });
 });

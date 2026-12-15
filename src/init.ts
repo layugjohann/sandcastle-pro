@@ -288,7 +288,8 @@ async function choosePullRequest(ask: InitOptions["ask"], log: (line: string) =>
 async function offerTokenSetup(repoDir: string, ask: InitOptions["ask"], host: Host, log: (line: string) => void): Promise<void> {
   const path = join(repoDir, ENV_FILE);
   if (!ask || existsSync(path)) return;
-  log(`${ENV_FILE} doesn't exist yet, so Runs have no Claude credentials.`);
+  // Not "no credentials": a Run also takes them from the environment, which this offer doesn't look at.
+  log(`${ENV_FILE} doesn't exist yet, so it holds no Claude token for Runs.`);
   if (!/^\s*y/i.test(await ask(`  Run \`claude setup-token\` now and save the token to ${ENV_FILE}? [y/N] `))) return;
   const token = await host.setupToken();
   if (token === undefined || !/^[^\s=#"']+$/.test(token)) {

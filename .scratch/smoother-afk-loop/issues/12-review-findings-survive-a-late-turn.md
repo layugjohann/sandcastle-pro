@@ -1,6 +1,6 @@
 # 12: A Review Session's Findings survive a late turn
 
-Status: ready-for-agent
+Status: in-progress
 Blocked by: None
 
 Spec: none. Found in the Run of 2026-12-15, the same mechanism Issue 04's diagnosis describes for the Implementer.
@@ -30,3 +30,13 @@ Spec: none. Found in the Run of 2026-12-15, the same mechanism Issue 04's diagno
 **Usage, confirmed.** I couldn't run `claude -p` here because the sandbox has no login. Instead I read the docs embedded in the installed Claude Code binary (2.1.347). They describe a `result` line's `modelUsage` as a running total for the whole process: "read the latest result rather than summing across results". They also say `usage` might not be: "usage where that is a running total; a per-turn main-loop usage keeps its turn-end value". So the last line's `usage` could undercount a late turn. When an iteration prints more than one `result` line, the adapter now counts the last line's `modelUsage`, summed over models. An iteration with one line still counts its `usage`, as before. The usage is still "unknown" when an iteration prints no `result` line, or prints several without `modelUsage`.
 
 **Failed review.** A Review Session with no valid Findings now sends its Issue to `ready-for-human` with a "Review Session failed" comment, and the Run goes on to the next Issue. The Gate doesn't run and no Pull Request is opened. The CLI still exits 1 for it, as it did when the Run threw.
+
+Usage: Implementer 110 input, 24,340 output, 89,671 cache creation, 3,876,013 cache read; Review Session 40 input, 7,635 output, 48,847 cache creation, 936,935 cache read.
+
+**Review Session: Non-critical Findings**
+
+- watchStream sets each result line's iteration from a counter in buildPrintCommand, which works only because Sandcastle calls buildPrintCommand exactly once per iteration. A short note that relies on that or a test against it would protect callUsage from a future Sandcastle change.
+
+**Gate passed**: every command exited 0 (log: `.sandcastle/logs/gate-12-2026-12-15T17-16-31-446Z.log`).
+
+Usage: Body writer 2 input, 1,297 output, 28,613 cache creation, 12,013 cache read.

@@ -1,6 +1,7 @@
 # 06: `init` offers the `CLAUDE.md` pointer
 
-Status: in-progress
+Status: awaiting-merge
+Pull Request: https://github.com/layugjohann/sandcastle-pro/pull/45
 Blocked by: 05
 
 Spec: `.scratch/smoother-afk-loop/spec.md` (user stories 10–12)
@@ -27,3 +28,5 @@ Usage: Implementer 24 input, 8,525 output, 45,334 cache creation, 515,587 cache 
 **Gate passed**: every command exited 0 (log: `.sandcastle/logs/gate-06-2026-12-15T07-57-05-623Z.log`).
 
 Usage: Body writer 2 input, 1,255 output, 28,272 cache creation, 12,013 cache read.
+
+**Pull Request opened**: https://github.com/layugjohann/sandcastle-pro/pull/45

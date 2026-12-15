@@ -1,6 +1,6 @@
 # 06: `init` offers the `CLAUDE.md` pointer
 
-Status: awaiting-merge
+Status: done
 Pull Request: https://github.com/layugjohann/sandcastle-pro/pull/45
 Blocked by: 05
 

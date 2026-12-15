@@ -22,7 +22,7 @@ npm install -D sandcastle-pro
 npx sandcastle-pro init
 ```
 
-`init` checks your machine, asks a few questions (say yes to Pull Requests and to stacking), and writes its files. Then follow the numbered "Next steps" it prints. They are one-time setup steps:
+`init` checks your machine, asks a few questions (say yes to Pull Requests and to stacking), and writes its files. Then follow the numbered "Next steps" it prints. They are one-time setup steps, listing only what is still left, for example:
 
 - Run `claude setup-token`, and put the token in `.sandcastle/.env` as `CLAUDE_CODE_OAUTH_TOKEN=...`.
 - Add rules for your codebase to `.sandcastle/CODING_STANDARDS.md`.

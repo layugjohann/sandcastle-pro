@@ -1,6 +1,7 @@
 # 11: The README gets a Quick start and "The AFK loop"
 
-Status: in-progress
+Status: awaiting-merge
+Pull Request: https://github.com/layugjohann/sandcastle-pro/pull/48
 Blocked by: 01, 03, 05, 06, 07, 09
 
 Spec: `.scratch/smoother-afk-loop/spec.md` (user stories 1–2, 19–28)
@@ -47,3 +48,5 @@ Usage: Review Session 14 input, 2,821 output, 37,344 cache creation, 287,398 cac
 **Gate passed**: every command exited 0 (log: `.sandcastle/logs/gate-11-2026-12-15T17-04-15-214Z.log`).
 
 Usage: Body writer 2 input, 1,081 output, 31,312 cache creation, 12,013 cache read.
+
+**Pull Request opened**: https://github.com/layugjohann/sandcastle-pro/pull/48

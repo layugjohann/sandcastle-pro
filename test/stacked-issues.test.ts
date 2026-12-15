@@ -931,6 +931,50 @@ describe('Run stacking with "stack": "run"', () => {
     expect(output.join("\n")).toContain("Starting Issue 03 on issue/03-third stacked on issue/02-second");
   });
 
+  it("ends with Next steps listing the Pull Requests from the bottom of the Stack, merged with merge commits", async () => {
+    // Issue order differs from Stack order: 03 was published by an earlier Run, so it is at the bottom.
+    write("03-bottom", "ready-for-agent");
+    commitAndPush();
+    const publisher = fakePublisher({ pushFrom: repo.dir, states: ALL_OPEN });
+    await runWorkflow({ repoDir: repo.dir, agent: markerAgent(), publisher, config: runConfig(), count: 1, log });
+    write("01-middle", "ready-for-agent");
+    write("02-top", "ready-for-agent");
+    commitAndPush();
+    output = [];
+
+    await runWorkflow({ repoDir: repo.dir, agent: markerAgent(), publisher, config: runConfig(), count: 2, log });
+
+    expect(output.at(-1)!.split("\n")).toEqual([
+      "Next steps:",
+      "- Merge these Pull Requests from the bottom up, with merge commits:",
+      "  1. Issue 03: https://github.com/owner/repo/pull/1",
+      "  2. Issue 01: https://github.com/owner/repo/pull/2",
+      "  3. Issue 02: https://github.com/owner/repo/pull/3",
+      "- Once those Pull Requests are merged, the next Run marks their Issues done; then run `land-done` again.",
+    ]);
+  });
+
+  it("starts Next steps with land-done when the Run marked a merged Issue done, but not for a Pull Request alone", async () => {
+    write("01-first", "ready-for-agent");
+    write("02-second", "ready-for-agent");
+    commitAndPush();
+    await runWorkflow({ repoDir: repo.dir, agent: markerAgent(), publisher: fakePublisher({ pushFrom: repo.dir }), config: runConfig(), count: 1, log });
+    expect(output.at(-1)).not.toContain("land-done` to Land");
+    mergeOnOrigin(origin, "main", "issue/01-first");
+    output = [];
+    const publisher = fakePublisher({ pushFrom: repo.dir, states: { "https://github.com/owner/repo/pull/1": "MERGED" } });
+
+    await runWorkflow({ repoDir: repo.dir, agent: markerAgent(), publisher, config: runConfig(), count: 1, log });
+
+    expect(output.at(-1)!.split("\n")).toEqual([
+      "Next steps:",
+      "- First run `land-done` to Land Issue 01, which this Run marked done.",
+      "- Merge these Pull Requests from the bottom up, with merge commits:",
+      "  1. Issue 02: https://github.com/owner/repo/pull/1",
+      "- Once those Pull Requests are merged, the next Run marks their Issues done; then run `land-done` again.",
+    ]);
+  });
+
   it("starts a new Run on the unmerged Issue an earlier Run left, across features", async () => {
     write("01-first", "ready-for-agent");
     repo.write(".scratch/other/spec.md", "# Spec: other\n\nSpec body.\n");

@@ -319,6 +319,117 @@ describe("Run Workflow", () => {
   });
 });
 
+describe("Next steps at the end of a Run", () => {
+  let repo: TempRepo;
+  let output: string[];
+  const log = (line: string) => output.push(line);
+  const nextSteps = () => output.at(-1)!;
+
+  beforeEach(() => {
+    repo = createTempRepo();
+    output = [];
+    repo.write(".scratch/feature/spec.md", "# Spec: feature\n");
+  });
+  afterEach(() => repo.cleanup());
+
+  it("with stacking off, lists the Pull Requests in Issue order without the bottom-up wording, after the usage", async () => {
+    repo.write(`${ISSUES}/01-first.md`, issueFile({ title: "01", status: "ready-for-agent" }));
+    repo.write(`${ISSUES}/02-second.md`, issueFile({ title: "02", status: "ready-for-agent" }));
+    repo.commitAll("add issues");
+    const config = { ...configWithGate(["true"]), pullRequest: true };
+
+    await runWorkflow({ repoDir: repo.dir, agent: fakeAgent(repo.dir), publisher: fakePublisher(), config, count: 2, log });
+
+    expect(output.at(-2)).toMatch(/^Usage this Run:/);
+    expect(nextSteps().split("\n")).toEqual([
+      "Next steps:",
+      "- Merge these Pull Requests:",
+      "  1. Issue 01: https://github.com/owner/repo/pull/1",
+      "  2. Issue 02: https://github.com/owner/repo/pull/2",
+      "- Once those Pull Requests are merged, the next Run marks their Issues done; then run `land-done` again.",
+    ]);
+    expect(nextSteps()).not.toContain("land-done` to Land");
+  });
+
+  it("without pullRequest, lists the branches to merge in place of Pull Request URLs", async () => {
+    repo.write(`${ISSUES}/01-first.md`, issueFile({ title: "01", status: "ready-for-agent" }));
+    repo.commitAll("add issues");
+
+    await runWorkflow({ repoDir: repo.dir, agent: fakeAgent(repo.dir), config: configWithGate(["true"]), log });
+
+    expect(nextSteps().split("\n")).toEqual([
+      "Next steps:",
+      "- Merge these branches into main:",
+      "  1. Issue 01: `issue/01-first`",
+      "- Once those branches are merged, the next Run marks their Issues done; then run `land-done` again.",
+    ]);
+  });
+
+  it("names a stopped Issue with its status and what to do, and starts with land-done for an Issue the Run marked done", async () => {
+    repo.write(`${ISSUES}/01-merged.md`, issueFile({ title: "01", status: "awaiting-merge" }));
+    repo.write(`${ISSUES}/02-broken.md`, issueFile({ title: "02", status: "ready-for-agent" }));
+    repo.commitAll("add issues");
+    git(repo.dir, "checkout", "-q", "-b", "issue/01-merged");
+    repo.write("merged.txt", "work\n");
+    repo.commitAll("work");
+    git(repo.dir, "checkout", "-q", "main");
+    git(repo.dir, "merge", "-q", "--no-ff", "-m", "merge", "issue/01-merged");
+
+    const result = await runWorkflow({ repoDir: repo.dir, agent: fakeAgent(repo.dir), config: configWithGate(["false"]), log });
+
+    expect(result.done.map((i) => i.id)).toEqual(["01"]);
+    expect(nextSteps().split("\n")).toEqual([
+      "Next steps:",
+      "- First run `land-done` to Land Issue 01, which this Run marked done.",
+      "- Issue 02 is ready-for-human: fix by hand, or edit the Issue and set `ready-for-agent`.",
+    ]);
+  });
+
+  it("names paused and needs-info Issues with what to do", async () => {
+    repo.write(`${ISSUES}/01-unclear.md`, issueFile({ title: "01", status: "ready-for-agent" }));
+    repo.write(`${ISSUES}/02-long.md`, issueFile({ title: "02", status: "ready-for-agent" }));
+    repo.commitAll("add issues");
+    const unclear = fakeAgent(repo.dir, { review: { review: { specDisagreements: ["The Spec contradicts itself."] } } });
+    const limited = fakeAgent(repo.dir, { limit: { stage: "implementer", sessionId: "s-1" } });
+    const agent = { run: (call: Parameters<typeof unclear.run>[0]) => (call.branch === "issue/01-unclear" ? unclear : limited).run(call) };
+
+    await runWorkflow({ repoDir: repo.dir, agent, config: configWithGate(["true"]), count: 2, log });
+
+    expect(nextSteps().split("\n")).toEqual([
+      "Next steps:",
+      "- Issue 01 is needs-info: fix the Spec or the Issue.",
+      "- Issue 02 is paused: run again after the usage window resets.",
+    ]);
+  });
+
+  it("prints Nothing to do, then the land-done reminder, when the Run only caught up", async () => {
+    repo.write(`${ISSUES}/01-merged.md`, issueFile({ title: "01", status: "awaiting-merge" }));
+    repo.write(`${ISSUES}/02-merged.md`, issueFile({ title: "02", status: "awaiting-merge" }));
+    repo.commitAll("add issues");
+    for (const branch of ["issue/01-merged", "issue/02-merged"]) {
+      git(repo.dir, "checkout", "-q", "-b", branch);
+      repo.write(`${branch.replace("/", "-")}.txt`, "work\n");
+      repo.commitAll("work");
+      git(repo.dir, "checkout", "-q", "main");
+      git(repo.dir, "merge", "-q", "--no-ff", "-m", "merge", branch);
+    }
+
+    await runWorkflow({ repoDir: repo.dir, agent: fakeAgent(repo.dir), config: configWithGate(["true"]), log });
+
+    expect(nextSteps().split("\n")).toEqual([
+      "Next steps:",
+      "- Nothing to do.",
+      "- Run `land-done` to Land Issues 01, 02, which this Run marked done.",
+    ]);
+  });
+
+  it("prints only Nothing to do when nothing was caught up", async () => {
+    await runWorkflow({ repoDir: repo.dir, agent: fakeAgent(repo.dir), config: configWithGate(["true"]), log });
+
+    expect(nextSteps()).toBe("Next steps:\n- Nothing to do.");
+  });
+});
+
 describe("Blocked Issues and merge detection", () => {
   let repo: TempRepo;
   let output: string[];

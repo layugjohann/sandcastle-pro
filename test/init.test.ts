@@ -324,7 +324,7 @@ describe("init", () => {
 
       expect(text()).toMatch(/✗ Node 18\.0\.0/);
       expect(nextSteps()[0]).toMatch(/Install Node 20/);
-      expect((await loadConfig(dir)).gate).toEqual(["npm run test"]);
+      expect((await loadConfig(dir)).gate).toEqual(["npm install --no-audit --no-fund", "npm run test"]);
     });
   });
 

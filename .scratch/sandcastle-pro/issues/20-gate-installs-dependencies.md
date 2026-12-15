@@ -1,6 +1,7 @@
-# 18: The detected Gate installs dependencies first
+# 20: The detected Gate installs dependencies first
 
-Status: ready-for-agent
+Status: awaiting-merge
+Pull Request: https://github.com/layugjohann/sandcastle-pro/pull/35
 Blocked by: None
 
 Spec: `.scratch/sandcastle-pro/spec.md`

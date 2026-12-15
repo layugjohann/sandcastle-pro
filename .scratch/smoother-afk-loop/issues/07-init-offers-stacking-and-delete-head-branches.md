@@ -1,6 +1,7 @@
 # 07: `init` offers stacking and the delete-head-branches setting
 
-Status: in-progress
+Status: awaiting-merge
+Pull Request: https://github.com/layugjohann/sandcastle-pro/pull/46
 Blocked by: 03, 05
 
 Spec: `.scratch/smoother-afk-loop/spec.md` (user stories 13–16, 18)
@@ -35,3 +36,5 @@ Usage: Implementer 12 input, 1,796 output, 25,087 cache creation, 173,204 cache 
 **Gate passed**: every command exited 0 (log: `.sandcastle/logs/gate-07-2026-12-15T10-48-52-741Z.log`).
 
 Usage: Body writer 2 input, 1,363 output, 31,345 cache creation, 12,013 cache read.
+
+**Pull Request opened**: https://github.com/layugjohann/sandcastle-pro/pull/46

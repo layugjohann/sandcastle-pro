@@ -1,6 +1,6 @@
 # 11: The README gets a Quick start and "The AFK loop"
 
-Status: awaiting-merge
+Status: done
 Pull Request: https://github.com/layugjohann/sandcastle-pro/pull/48
 Blocked by: 01, 03, 05, 06, 07, 09
 

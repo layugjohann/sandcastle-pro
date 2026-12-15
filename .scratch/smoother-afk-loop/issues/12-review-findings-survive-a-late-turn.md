@@ -1,6 +1,6 @@
 # 12: A Review Session's Findings survive a late turn
 
-Status: awaiting-merge
+Status: done
 Pull Request: https://github.com/layugjohann/sandcastle-pro/pull/49
 Blocked by: None
 

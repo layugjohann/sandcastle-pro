@@ -1,6 +1,6 @@
 # 10: `init` offers to set up the token
 
-Status: awaiting-merge
+Status: done
 Pull Request: https://github.com/layugjohann/sandcastle-pro/pull/47
 Blocked by: 05
 

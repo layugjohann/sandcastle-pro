@@ -264,12 +264,12 @@ async function chooseGate(detected: string[], ask: InitOptions["ask"], log: (lin
 
 /**
  * The GitHub repo `origin` points at, as `owner/name`, or `undefined` when `origin` isn't on GitHub, is missing,
- * or this isn't a git repo. `git push` uses `origin`.
+ * or this isn't a git repo. `git push` uses `origin`. SSH over port 443 (`ssh.github.com:443`) counts as GitHub too.
  */
 async function originGitHubRepo(repoDir: string): Promise<string | undefined> {
   try {
     const origin = (await exec("git", ["remote", "get-url", "origin"], { cwd: repoDir })).stdout.trim();
-    const match = /github\.com[:/]+([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i.exec(origin);
+    const match = /github\.com(?::\d+)?[:/]+([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/i.exec(origin);
     return match ? `${match[1]}/${match[2]}` : undefined;
   } catch {
     return undefined;

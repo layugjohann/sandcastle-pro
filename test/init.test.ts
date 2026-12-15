@@ -737,6 +737,16 @@ describe("init", () => {
       expect(nextSteps()).toEqual([expect.stringMatching(/Automatically delete head branches.*owner\/repo/)]);
     });
 
+    it("names the repo when origin uses SSH over port 443", async () => {
+      git(repo.dir, "remote", "set-url", "origin", "ssh://git@ssh.github.com:443/owner/repo.git");
+      const user = answering({ pullRequest: "y", stack: "y" });
+      host = fakeHost({ deletesHeadBranches: "on" });
+
+      await initProject({ repoDir: repo.dir, gate: ["true"], ask: user.ask, host, log });
+
+      expect(host.reads).toEqual(["owner/repo"]);
+    });
+
     it("asks nothing and changes nothing on GitHub when non-interactive", async () => {
       host = fakeHost({ deletesHeadBranches: "off" });
 

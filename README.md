@@ -61,6 +61,7 @@ You don't need to run `init` again after an update. Read the changes for any new
 - offers to turn on Pull Requests, when `origin` is on GitHub and `gh` is logged in;
 - writes `sandcastle-pro.config.json`, `.sandcastle/CODING_STANDARDS.md`, `.sandcastle/.env.example` and `docs/agents/sandcastle-pro-issues.md`;
 - adds `.sandcastle/.env`, `.sandcastle/logs/` and `.sandcastle/worktrees/` to `.gitignore`;
+- offers to run `claude setup-token` and write the token to `.sandcastle/.env` (readable only by you), when that file doesn't exist yet (the default is no); the token is never printed;
 - offers to append one line to `CLAUDE.md` that points to `docs/agents/sandcastle-pro-issues.md`, when `CLAUDE.md` exists and doesn't mention it yet (the default is no).
 
 | Option | What it does |

@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { appendFile, mkdir, readdir, writeFile } from "node:fs/promises";
+import { appendFile, chmod, mkdir, readdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { API_KEY, ENV_FILE, OAUTH_TOKEN, resolveAuth } from "./auth.js";
@@ -23,7 +23,7 @@ export interface InitOptions {
    * confirmed or edited interactively; when omitted, they are used as detected.
    */
   ask?: (question: string) => Promise<string>;
-  /** The machine `init` checks: Node version, `git` and `gh`. Defaults to the real one. */
+  /** The machine `init` checks (Node version, `git` and `gh`) and runs `claude setup-token` on. Defaults to the real one. */
   host?: Host;
   log?: (line: string) => void;
 }
@@ -76,6 +76,7 @@ export async function initProject({
   await writeNew(repoDir, ENV_EXAMPLE_FILE, ENV_EXAMPLE, log);
   await writeNew(repoDir, ISSUE_FORMAT_DOC, ISSUE_FORMAT, log);
   await addGitIgnoreEntries(repoDir, log);
+  await offerTokenSetup(repoDir, ask, host, log);
   const pointer = await offerClaudeMdPointer(repoDir, ask, log);
 
   log("");
@@ -277,6 +278,29 @@ async function choosePullRequest(ask: InitOptions["ask"], log: (line: string) =>
   }
   log("This repo is on GitHub and gh is logged in, so Runs can publish each Issue that passes the Gate as a Pull Request.");
   return /^\s*y/i.test(await ask("  Turn on Pull Requests? [y/N] "));
+}
+
+/**
+ * Offers to run `claude setup-token` and write its token to {@link ENV_FILE}, only when that file doesn't
+ * exist. Defaults to no; without `ask`, nothing is asked or run. The token is never logged, and an existing
+ * env file is never touched. When the command fails or is cancelled, no file is written.
+ */
+async function offerTokenSetup(repoDir: string, ask: InitOptions["ask"], host: Host, log: (line: string) => void): Promise<void> {
+  const path = join(repoDir, ENV_FILE);
+  if (!ask || existsSync(path)) return;
+  log(`${ENV_FILE} doesn't exist yet, so Runs have no Claude credentials.`);
+  if (!/^\s*y/i.test(await ask(`  Run \`claude setup-token\` now and save the token to ${ENV_FILE}? [y/N] `))) return;
+  const token = await host.setupToken();
+  if (token === undefined || !/^[^\s=#"']+$/.test(token)) {
+    log(`\`claude setup-token\` didn't give a token, so ${ENV_FILE} was not written.`);
+    return;
+  }
+  await mkdir(dirname(path), { recursive: true });
+  // `wx` refuses to replace a file created in the meantime; the mode keeps the token from other users.
+  await writeFile(path, `${OAUTH_TOKEN}=${token}\n`, { flag: "wx", mode: 0o600 });
+  // The mode given on creation is reduced by the umask, so it is set again.
+  await chmod(path, 0o600);
+  log(`created  ${ENV_FILE} (with ${OAUTH_TOKEN}, readable only by you)`);
 }
 
 const ISSUE_FORMAT_DOC = "docs/agents/sandcastle-pro-issues.md";

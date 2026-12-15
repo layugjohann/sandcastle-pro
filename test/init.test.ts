@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -11,17 +11,29 @@ interface FakeHostOptions {
   /** Path of each command on PATH; `undefined` means not installed. */
   commands?: Record<string, string | undefined>;
   ghLoggedIn?: boolean;
+  /** What `claude setup-token` gives: the token, or `undefined` when it fails or is cancelled. */
+  token?: string;
+  /** Counts each run of `claude setup-token`. */
+  setupTokenRuns?: { count: number };
 }
 
 /** A machine where every check passes: Node 22, Homebrew's git, gh logged in, and land-done installed. */
-function fakeHost({ node = "22.11.0", commands = {}, ghLoggedIn = true }: FakeHostOptions = {}): Host {
+function fakeHost({ node = "22.11.0", commands = {}, ghLoggedIn = true, token, setupTokenRuns }: FakeHostOptions = {}): Host {
   const paths: Record<string, string | undefined> = {
     git: "/opt/homebrew/bin/git",
     gh: "/opt/homebrew/bin/gh",
     "land-done": "/Users/me/.local/bin/land-done",
     ...commands,
   };
-  return { nodeVersion: () => node, commandPath: async (command) => paths[command], ghLoggedIn: async () => ghLoggedIn };
+  return {
+    nodeVersion: () => node,
+    commandPath: async (command) => paths[command],
+    ghLoggedIn: async () => ghLoggedIn,
+    setupToken: async () => {
+      if (setupTokenRuns) setupTokenRuns.count++;
+      return token;
+    },
+  };
 }
 
 describe("init", () => {
@@ -424,7 +436,11 @@ describe("init", () => {
       return { ask, questions, unanswered: answers };
     }
 
-    beforeEach(() => writeFile(dir, "package.json", JSON.stringify({ scripts: { test: "vitest run", lint: "eslint ." } })));
+    beforeEach(() => {
+      writeFile(dir, "package.json", JSON.stringify({ scripts: { test: "vitest run", lint: "eslint ." } }));
+      // So the token isn't offered, leaving only the Gate questions.
+      writeFile(dir, ".sandcastle/.env", "CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-x\n");
+    });
 
     it("shows the detected commands and keeps them all when the user just presses Enter", async () => {
       const user = scripted("", "", "");
@@ -580,6 +596,7 @@ describe("init", () => {
     it("does not offer Pull Requests when the config already exists", async () => {
       onGitHub();
       repo.write("sandcastle-pro.config.json", JSON.stringify({ gate: ["make ci"] }));
+      repo.write(".sandcastle/.env", "CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-x\n");
       const user = answering("y");
 
       await initProject({ repoDir: repo.dir, ask: user.ask, host: fakeHost(), log });
@@ -672,6 +689,100 @@ describe("init", () => {
       expect(claudeMd()).toBe(MINE);
       expect(output.join("\n")).not.toMatch(/\[y\/N\]/);
       expect(nextSteps()).toContainEqual(expect.stringMatching(/CLAUDE\.md.*docs\/agents\/sandcastle-pro-issues\.md/));
+    });
+  });
+
+  describe("offering to set up the token", () => {
+    const ENV = ".sandcastle/.env";
+    const TOKEN = "sk-ant-oat01-SECRET_token-value_123";
+    let runs: { count: number };
+    beforeEach(() => {
+      runs = { count: 0 };
+    });
+    const nextSteps = () => {
+      const start = output.indexOf("Next steps:");
+      return start === -1 ? [] : output.slice(start + 1).map((line) => line.replace(/^ {2}\d+\. /, ""));
+    };
+    /** Answers the token question with `answer`, and any other question with Enter. */
+    function answering(answer: string) {
+      const questions: string[] = [];
+      const ask = async (question: string) => {
+        questions.push(question);
+        return /setup-token/.test(question) ? answer : "";
+      };
+      return { ask, questions };
+    }
+    const asked = (questions: string[]) => questions.some((q) => /setup-token/.test(q));
+    const env = () => readFileSync(join(dir, ENV), "utf8");
+
+    it("runs `claude setup-token` when the user says yes, and writes the token to .sandcastle/.env", async () => {
+      const user = answering("y");
+
+      await initProject({ repoDir: dir, gate: ["true"], ask: user.ask, host: fakeHost({ token: TOKEN, setupTokenRuns: runs }), log });
+
+      expect(asked(user.questions)).toBe(true);
+      expect(runs.count).toBe(1);
+      expect(env()).toBe(`CLAUDE_CODE_OAUTH_TOKEN=${TOKEN}\n`);
+      expect(nextSteps().some((step) => /setup-token/.test(step))).toBe(false);
+    });
+
+    it.runIf(process.platform !== "win32")("creates .sandcastle/.env readable and writable only by the user", async () => {
+      await initProject({ repoDir: dir, gate: ["true"], ask: answering("y").ask, host: fakeHost({ token: TOKEN }), log });
+
+      expect(statSync(join(dir, ENV)).mode & 0o777).toBe(0o600);
+    });
+
+    it("never shows the token in its output or in what it asks", async () => {
+      const user = answering("y");
+
+      await initProject({ repoDir: dir, gate: ["true"], ask: user.ask, host: fakeHost({ token: TOKEN }), log });
+
+      expect(env()).toContain(TOKEN);
+      expect([...output, ...user.questions].join("\n")).not.toContain("SECRET");
+    });
+
+    it.each([[""], ["n"]])("runs nothing and writes no .env when the user answers %j, and keeps the token in Next steps", async (answer) => {
+      const user = answering(answer);
+
+      await initProject({ repoDir: dir, gate: ["true"], ask: user.ask, host: fakeHost({ token: TOKEN, setupTokenRuns: runs }), log });
+
+      expect(asked(user.questions)).toBe(true);
+      expect(runs.count).toBe(0);
+      expect(existsSync(join(dir, ENV))).toBe(false);
+      expect(nextSteps()[0]).toMatch(/claude setup-token.*\.sandcastle\/\.env/);
+    });
+
+    it("writes no .env when `claude setup-token` fails or is cancelled, and keeps the token in Next steps", async () => {
+      await initProject({ repoDir: dir, gate: ["true"], ask: answering("y").ask, host: fakeHost({ setupTokenRuns: runs }), log });
+
+      expect(runs.count).toBe(1);
+      expect(existsSync(join(dir, ENV))).toBe(false);
+      expect(output.join("\n")).toMatch(/setup-token.*not written/);
+      expect(nextSteps()[0]).toMatch(/claude setup-token.*\.sandcastle\/\.env/);
+    });
+
+    it.each([["with a token", `CLAUDE_CODE_OAUTH_TOKEN=${TOKEN}\n`], ["without one", "# mine\n"]])(
+      "asks nothing, runs nothing and leaves .sandcastle/.env alone when it already exists %s",
+      async (_, content) => {
+        writeFile(dir, ENV, content);
+        const user = answering("y");
+
+        await initProject({ repoDir: dir, gate: ["true"], ask: user.ask, host: fakeHost({ token: "sk-ant-oat01-other", setupTokenRuns: runs }), log });
+
+        expect(asked(user.questions)).toBe(false);
+        expect(runs.count).toBe(0);
+        expect(env()).toBe(content);
+        expect(output.join("\n")).not.toContain("SECRET");
+      },
+    );
+
+    it("asks nothing and runs nothing when non-interactive, and keeps the token in Next steps", async () => {
+      await initProject({ repoDir: dir, gate: ["true"], host: fakeHost({ token: TOKEN, setupTokenRuns: runs }), log });
+
+      expect(runs.count).toBe(0);
+      expect(existsSync(join(dir, ENV))).toBe(false);
+      expect(output.join("\n")).not.toMatch(/\[y\/N\]/);
+      expect(nextSteps()[0]).toMatch(/claude setup-token/);
     });
   });
 });

@@ -7,14 +7,17 @@ Spec: `.scratch/smoother-afk-loop/spec.md` (user stories 8–9)
 
 **What to build:** Today the user runs `claude setup-token` by hand and pastes the token into `.sandcastle/.env` as `CLAUDE_CODE_OAUTH_TOKEN=...`. Have `init` offer to do it. The implementation and the tests never need a real token: `claude setup-token` runs through the host dependency from Issue 05, and tests fake it.
 
-- [ ] When `.sandcastle/.env` doesn't exist, `init` asks whether to set up the token now. The default is no.
-- [ ] On yes, it runs `claude setup-token` interactively through the host dependency, takes the token, and writes `.sandcastle/.env` with `CLAUDE_CODE_OAUTH_TOKEN=<token>`.
-- [ ] The file is created readable and writable only by the user (mode 0600).
-- [ ] The token never appears in `init`'s output, its logs, or an error message.
-- [ ] An existing `.sandcastle/.env` is never read, overwritten, or appended to, and nothing is asked.
-- [ ] When `claude setup-token` fails or is cancelled, `init` writes no `.env`, and the token step stays in the "Next steps" list.
-- [ ] With `--non-interactive`, nothing is asked or run.
-- [ ] Tests, using the fake host, cover: accepted, declined, `.env` already present, setup failing, non-interactive, the file mode, and the token never being logged.
-- [ ] `npm run check` passes.
+- [x] When `.sandcastle/.env` doesn't exist, `init` asks whether to set up the token now. The default is no.
+- [x] On yes, it runs `claude setup-token` interactively through the host dependency, takes the token, and writes `.sandcastle/.env` with `CLAUDE_CODE_OAUTH_TOKEN=<token>`.
+- [x] The file is created readable and writable only by the user (mode 0600).
+- [x] The token never appears in `init`'s output, its logs, or an error message.
+- [x] An existing `.sandcastle/.env` is never read, overwritten, or appended to, and nothing is asked.
+- [x] When `claude setup-token` fails or is cancelled, `init` writes no `.env`, and the token step stays in the "Next steps" list.
+- [x] With `--non-interactive`, nothing is asked or run.
+- [x] Tests, using the fake host, cover: accepted, declined, `.env` already present, setup failing, non-interactive, the file mode, and the token never being logged.
+- [x] `npm run check` passes.
 
 ## Comments
+
+- The token offer comes after the files are written and before the `CLAUDE.md` pointer offer, as the Spec orders them. The offer itself never reads an existing `.sandcastle/.env`. The existing "Next steps" check still reads it, as before this Issue, to decide whether the token step is left. That check only looks at whether a credential is there and never prints it.
+- The real host runs `claude setup-token` with the terminal as its input and its output piped through `init`. The output is shown with the token replaced by `<token hidden>`, and the token is taken from it. Ctrl-C cancels only the command. The prompt stops reading the terminal between questions, so `claude` gets the user's keys. I checked this against a fake `claude` script, not the real one. If the real command's interface wraps the token across lines in piped output, no token is found, so `init` writes no `.env` and keeps the token step in "Next steps". Worth one manual try before merging.

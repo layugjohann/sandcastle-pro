@@ -44,10 +44,39 @@ export const systemHost: Host = {
 
 /** The OAuth token `claude setup-token` prints. */
 const TOKEN = /sk-ant-oat\d*-[A-Za-z0-9_-]+/g;
+/** Spaces and terminal escape codes, which may sit between a token's end and a line break. */
+const GAP = String.raw`(?:\u001b\[[0-9;?]*[ -/]*[@-~]|[ \t\r])*`;
+/**
+ * A token as shown, with the rest of it on the following lines: piped output is wrapped at a fixed width,
+ * which a token can be longer than.
+ */
+const SHOWN_TOKEN = new RegExp(String.raw`${TOKEN.source}(?:${GAP}\n${GAP}[A-Za-z0-9_-]+(?=${GAP}(?:\n|$)))*`, "g");
+/** The end of the output when it is a token that may continue on the next line once more output arrives. */
+const OPEN_TOKEN = new RegExp(String.raw`${SHOWN_TOKEN.source}${GAP}\n?${GAP}$`);
 /** The end of the output when it may be the start of a token whose rest hasn't arrived yet. */
 const PARTIAL_TOKEN = /(?:s(?:k(?:-(?:a(?:n(?:t(?:-[A-Za-z0-9_-]*)?)?)?)?)?)?)$/;
+/** A token's end, in output without escape codes, when its next line looks like the token's wrapped rest. */
+const WRAPPED_REST = /^[ \t\r]*\n[ \t]*[A-Za-z0-9_-]+[ \t\r]*(?:\n|$)/;
 // eslint-disable-next-line no-control-regex
 const ANSI = /\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b\][^\u0007]*(?:\u0007|\u001b\\)/g;
+
+const KEPT_AROUND_TOKEN = new RegExp(`${ANSI.source}|\n`, "g");
+
+/** `text` with each token replaced by a placeholder, keeping the escape codes and line breaks around its pieces. */
+function hideTokens(text: string): string {
+  return text.replace(SHOWN_TOKEN, (shown) => `<token hidden>${(shown.match(KEPT_AROUND_TOKEN) ?? []).join("")}`);
+}
+
+/**
+ * The last token in `output`, or `undefined` when there is none or it may have been wrapped across lines,
+ * since then only part of it would be taken.
+ */
+function lastToken(output: string): string | undefined {
+  const text = output.replace(ANSI, "");
+  const last = [...text.matchAll(TOKEN)].at(-1);
+  if (last === undefined) return undefined;
+  return WRAPPED_REST.test(text.slice(last.index + last[0].length)) ? undefined : last[0];
+}
 
 /**
  * Runs `claude setup-token` on the terminal, so the user can log in. Its output is shown with the token
@@ -57,7 +86,7 @@ function setupToken(): Promise<string | undefined> {
   return new Promise((resolve) => {
     let output = "";
     let pending = "";
-    const show = (text: string) => process.stdout.write(text.replace(TOKEN, "<token hidden>"));
+    const show = (text: string) => process.stdout.write(hideTokens(text));
     const ignoreInterrupt = () => {};
     process.on("SIGINT", ignoreInterrupt);
     let child;
@@ -71,10 +100,10 @@ function setupToken(): Promise<string | undefined> {
     child.stdout.on("data", (chunk: string) => {
       output += chunk;
       pending += chunk;
-      // Hold back what may be the start of a token, so it is never shown in two pieces.
-      const held = PARTIAL_TOKEN.exec(pending)?.[0] ?? "";
-      show(pending.slice(0, pending.length - held.length));
-      pending = held;
+      // Hold back what may be part of a token, so no piece of it is shown before the rest arrives.
+      const heldFrom = Math.min(OPEN_TOKEN.exec(pending)?.index ?? pending.length, PARTIAL_TOKEN.exec(pending)?.index ?? pending.length);
+      show(pending.slice(0, heldFrom));
+      pending = pending.slice(heldFrom);
     });
     let settled = false;
     const finish = (token: string | undefined) => {
@@ -87,8 +116,7 @@ function setupToken(): Promise<string | undefined> {
     };
     child.on("error", () => finish(undefined));
     child.on("close", (code) => {
-      const tokens = code === 0 ? output.replace(ANSI, "").match(TOKEN) : null;
-      finish(tokens?.at(-1));
+      finish(code === 0 ? lastToken(output) : undefined);
     });
   });
 }

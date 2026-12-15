@@ -54,13 +54,14 @@ You don't need to run `init` again after an update. Read the changes for any new
 
 ## Set up a project
 
-`sandcastle-pro init` makes a project ready for Runs. It never overwrites a file that already exists. It:
+`sandcastle-pro init` makes a project ready for Runs. It never overwrites a file, and may append to one with your OK. It:
 
 - checks that Node is 20 or later, that `git` on macOS isn't Apple's `/usr/bin/git`, and, when `origin` is on GitHub, that `gh` is installed and logged in; a failed check names its fix and never stops `init`;
 - detects Gate commands from package scripts, Python project config and Makefile targets, and asks you to keep, drop or add commands;
 - offers to turn on Pull Requests, when `origin` is on GitHub and `gh` is logged in;
 - writes `sandcastle-pro.config.json`, `.sandcastle/CODING_STANDARDS.md`, `.sandcastle/.env.example` and `docs/agents/sandcastle-pro-issues.md`;
-- adds `.sandcastle/.env`, `.sandcastle/logs/` and `.sandcastle/worktrees/` to `.gitignore`.
+- adds `.sandcastle/.env`, `.sandcastle/logs/` and `.sandcastle/worktrees/` to `.gitignore`;
+- offers to append one line to `CLAUDE.md` that points to `docs/agents/sandcastle-pro-issues.md`, when `CLAUDE.md` exists and doesn't mention it yet (the default is no).
 
 | Option | What it does |
 |---|---|
@@ -73,8 +74,9 @@ It ends with a numbered "Next steps" list of only what is still left, which can 
 
 1. Run `claude setup-token`, and put the token in `.sandcastle/.env` as `CLAUDE_CODE_OAUTH_TOKEN=...` (copy it from `.sandcastle/.env.example`). To bill the API instead, set `ANTHROPIC_API_KEY` there.
 2. Add rules for your codebase to `.sandcastle/CODING_STANDARDS.md`. The agents follow them, and the Review Session checks against them.
-3. Write your first Issues (see [Issues](#issues)).
-4. Install [`land-done`](#optional-helper-land-done), if it isn't on your `PATH` yet.
+3. Point `CLAUDE.md` (or your agents' instructions) at `docs/agents/sandcastle-pro-issues.md`, if it doesn't yet.
+4. Write your first Issues (see [Issues](#issues)).
+5. Install [`land-done`](#optional-helper-land-done), if it isn't on your `PATH` yet.
 
 Any failed check comes first in the list, with its fix.
 

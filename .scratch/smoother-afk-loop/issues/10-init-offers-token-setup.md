@@ -1,6 +1,7 @@
 # 10: `init` offers to set up the token
 
-Status: in-progress
+Status: awaiting-merge
+Pull Request: https://github.com/layugjohann/sandcastle-pro/pull/47
 Blocked by: 05
 
 Spec: `.scratch/smoother-afk-loop/spec.md` (user stories 8–9)
@@ -58,3 +59,5 @@ Usage: Review Session 12 input, 2,610 output, 33,331 cache creation, 227,359 cac
 **Gate passed**: every command exited 0 (log: `.sandcastle/logs/gate-10-2026-12-15T17-00-46-004Z.log`).
 
 Usage: Body writer 2 input, 1,436 output, 32,488 cache creation, 12,013 cache read.
+
+**Pull Request opened**: https://github.com/layugjohann/sandcastle-pro/pull/47

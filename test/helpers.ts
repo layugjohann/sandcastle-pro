@@ -99,8 +99,8 @@ export interface ReviewScript {
   /** Files the Review Session commits, e.g. to fix a Critical Finding. None by default. */
   files?: Record<string, string>;
   review?: Partial<Review>;
-  /** Complete without any structured Findings, as when the output can't be read. */
-  noFindings?: boolean;
+  /** Complete without any structured Findings, as when the output can't be read: on every branch, or only on this one. */
+  noFindings?: boolean | string;
 }
 
 /**
@@ -171,7 +171,8 @@ export function fakeAgent(
       }
       const files = opts.review?.files ?? {};
       if (Object.keys(files).length > 0) commitOnBranch(repoDir, call.branch, files, "fake agent: fix critical finding");
-      if (opts.review?.noFindings) return { kind: "completed", usage };
+      const noFindings = opts.review?.noFindings;
+      if (noFindings === true || noFindings === call.branch) return { kind: "completed", usage };
       return {
         kind: "completed",
         usage,

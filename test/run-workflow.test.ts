@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, readdirSync } from "node:fs";
+import { chmodSync, existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type Agent, type Config, type DeleteHeadBranches, type StackMode, loadCodingStandards, PERSONAL_CODING_STANDARDS, PROJECT_CODING_STANDARDS, runWorkflow } from "../src/index.js";
@@ -743,12 +743,40 @@ describe("Review Session", () => {
     const agent = fakeAgent(repo.dir, { review: { noFindings: true } });
     const gateRan = join(repo.dir, "gate-ran");
 
-    await expect(runWorkflow({ repoDir: repo.dir, agent, config: configWithGate([`touch ${gateRan}`]), log })).rejects.toThrow(
-      /Review Session/,
-    );
+    const result = await runWorkflow({ repoDir: repo.dir, agent, config: configWithGate([`touch ${gateRan}`]), log });
 
+    expect(result.issues.map((r) => r.outcome)).toEqual(["review-failed"]);
     expect(existsSync(gateRan)).toBe(false);
-    expect(statusOf(repo, "01-only.md")).not.toBe("awaiting-merge");
+    expect(statusOf(repo, "01-only.md")).toBe("ready-for-human");
+    expect(repo.read(`${ISSUES}/01-only.md`)).toMatch(/\*\*Review Session failed\*\*: .*without a valid fenced `json` block of Findings.*The Gate did not run/);
+  });
+
+  it("sends an Issue whose Review Session returns no Findings to ready-for-human and goes on to the next Issue", async () => {
+    repo.write(`${ISSUES}/02-next.md`, issueFile({ title: "02: Next", status: "ready-for-agent" }));
+    repo.commitAll("add second issue");
+    const agent = fakeAgent(repo.dir, { review: { noFindings: "issue/01-only" } });
+    const gateRuns = join(repo.dir, "gate-runs");
+    const publisher = fakePublisher();
+
+    const result = await runWorkflow({
+      repoDir: repo.dir,
+      agent,
+      publisher,
+      config: { ...configWithGate([`echo ran >> ${gateRuns}`]), pullRequest: true },
+      count: 2,
+      log,
+    });
+
+    expect(result.issues.map((r) => [r.issue.id, r.outcome])).toEqual([
+      ["01", "review-failed"],
+      ["02", "awaiting-merge"],
+    ]);
+    // The Gate ran once: for Issue 02, never on the failed review.
+    expect(readFileSync(gateRuns, "utf8")).toBe("ran\n");
+    expect(publisher.published.map((p) => p.branch)).toEqual(["issue/02-next"]);
+    expect(statusOf(repo, "01-only.md")).toBe("ready-for-human");
+    expect(statusOf(repo, "02-next.md")).toBe("awaiting-merge");
+    expect(output.join("\n")).toMatch(/Issue 01: the Review Session on issue\/01-only returned no valid Findings/);
   });
 });
 
@@ -819,7 +847,7 @@ describe("Usage report", () => {
   it("records usage on the Issue when the Review Session returns no Findings", async () => {
     const agent = fakeAgent(repo.dir, { usage, review: { noFindings: true } });
 
-    await expect(runWorkflow({ repoDir: repo.dir, agent, config: configWithGate(["true"]), log })).rejects.toThrow();
+    await runWorkflow({ repoDir: repo.dir, agent, config: configWithGate(["true"]), log });
 
     expect(usageLine("01-only.md")).toContain("Implementer 1,200 input");
   });

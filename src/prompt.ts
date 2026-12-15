@@ -98,7 +98,10 @@ End your reply with exactly one fenced \`json\` block in this shape:
 }
 \`\`\`
 
-Use empty arrays when there is nothing to report.`;
+Use empty arrays when there is nothing to report.
+
+Run every command in the foreground and wait for it to finish; never start one in the background. A background
+command that finishes after your reply makes you reply again, so your reply with this block would not be your last.`;
 
 export function buildReviewPrompt(issue: Issue, context: ReviewContext): string {
   const sections = [

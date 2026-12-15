@@ -68,6 +68,8 @@ export type IssueResult =
   | ({ outcome: "gate-failed"; gate: GateResult } & ReviewedIssue)
   | ({ outcome: "critical-unfixed"; unfixedCritical: Finding[] } & ReviewedIssue)
   | ({ outcome: "paused"; pausedAt: PausedAt } & IssueOutcomeDetails)
+  /** The Review Session returned no valid Findings block, so the Issue went to `ready-for-human` without the Gate. */
+  | ({ outcome: "review-failed" } & IssueOutcomeDetails)
   /** A Stacked Issue whose `Stacked on:` branch is gone locally, so it went to `ready-for-human` without being worked on. */
   | ({ outcome: "base-missing"; base: string } & IssueOutcomeDetails)
   /**
@@ -89,6 +91,7 @@ export interface RunResult {
  * resumed first, in the stage it stopped in. A Gate failure, or a Critical Finding the
  * Review Session left unfixed, ends the Run, because later Issues may build on the
  * broken one; so does the usage limit, so the human decides when to spend the next window.
+ * A Review Session that returns no valid Findings sends only its own Issue to the human.
  */
 export async function runWorkflow(options: RunOptions): Promise<RunResult> {
   const log = options.log ?? ((line: string) => console.log(line));
@@ -141,6 +144,7 @@ const STOPPED_STATUS: Record<IssueResult["outcome"], StoppedIssue["status"] | un
   "gate-failed": "ready-for-human",
   "critical-unfixed": "ready-for-human",
   paused: "paused",
+  "review-failed": "ready-for-human",
   "base-missing": "ready-for-human",
   "base-moved": "ready-for-human",
 };
@@ -622,8 +626,15 @@ async function runIssue(issue: Issue, options: IssueContext): Promise<IssueResul
   await store.comment(issue, formatUsage(usage));
   const { review } = reviewed;
   if (!review) {
-    // No structured Findings is a failed review, not a clean one; the Gate must not run on it.
-    throw new Error(`Review Session on ${branch} returned no structured Findings; Issue ${issue.id} stays in-progress.`);
+    // No structured Findings is a failed review, not a clean one; the Gate must not run on it. Later Issues don't
+    // build on a review, so the Run goes on.
+    await store.comment(
+      issue,
+      `**Review Session failed**: the Review Session on \`${branch}\` ended without a valid fenced \`json\` block of Findings in any of its replies, so the Run can't tell whether the change is right. The Gate did not run and no Pull Request was opened. Review the branch yourself, or set this Issue back to ready-for-agent to run a fresh Review Session; the branch's commits are kept, so the Implementer is skipped.`,
+    );
+    await store.transition(issue, "ready-for-human");
+    log(`Issue ${issue.id}: the Review Session on ${branch} returned no valid Findings, so the Gate did not run and the Issue goes to ready-for-human.`);
+    return { outcome: "review-failed", issue, branch, usage };
   }
   const report = findingsForHuman(review.findings);
   if (report) await store.comment(issue, report);

@@ -630,7 +630,7 @@ async function runIssue(issue: Issue, options: IssueContext): Promise<IssueResul
     // build on a review, so the Run goes on.
     await store.comment(
       issue,
-      `**Review Session failed**: the Review Session on \`${branch}\` ended without a valid fenced \`json\` block of Findings in any of its replies, so the Run can't tell whether the change is right. The Gate did not run and no Pull Request was opened. Review the branch yourself, or set this Issue back to ready-for-agent to run a fresh Review Session; the branch's commits are kept, so the Implementer is skipped.`,
+      `**Review Session failed**: the Review Session on \`${branch}\` ended without a valid fenced \`json\` block of Findings in any of its replies, so the Run can't tell whether the change is right. The Gate did not run and no Pull Request was opened. Review the branch yourself, or set this Issue back to ready-for-agent to run a fresh Review Session; the branch's commits are kept, so if it has any, the Implementer is skipped.`,
     );
     await store.transition(issue, "ready-for-human");
     log(`Issue ${issue.id}: the Review Session on ${branch} returned no valid Findings, so the Gate did not run and the Issue goes to ready-for-human.`);

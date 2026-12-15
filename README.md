@@ -82,6 +82,7 @@ With a linked install, run `sandcastle-pro ...` directly. With an npm install, u
 
 - checks that Node is 20 or later, that `git` on macOS isn't Apple's `/usr/bin/git`, and, when `origin` is on GitHub, that `gh` is installed and logged in; a failed check names its fix and never stops `init`;
 - detects Gate commands from package scripts, Python project config and Makefile targets, and asks you to keep, drop or add commands;
+- puts an install command first when it detects package scripts, such as `npm ci --no-audit --no-fund` (exact, from the lockfile) or `pnpm install --frozen-lockfile`, because the Gate runs in a fresh worktree with no `node_modules`;
 - offers to turn on Pull Requests, when `origin` is on GitHub and `gh` is logged in;
 - once Pull Requests are on, offers to turn on stacking (`"stack": "run"`); with stacking on, reads the repo's "Automatically delete head branches" setting through `gh` and, when it is off, asks before turning it on (if that fails, or you say no, it goes into "Next steps");
 - writes `sandcastle-pro.config.json`, `.sandcastle/CODING_STANDARDS.md`, `.sandcastle/.env.example` and `docs/agents/sandcastle-pro-issues.md`;

@@ -7,7 +7,7 @@ Status: ready-for-agent
 I used the Preset on a new project, discovered-ai-tool, and it was less smooth than on earlier projects.
 
 - **Install is confusing.** The README makes me read a Requirements list, choose between npm (not published yet) and from-source, run `init`, and then do three manual steps by hand. Nothing checks that my machine is ready, so I find missing prerequisites (Apple's `/usr/bin/git` under Seatbelt, `gh` not logged in) partway through.
-- **I keep forgetting the flow.** The flow I want is: Run 3 Issues, review and merge their Pull Requests, Land, Run 3 more. The README describes this as "The loop", but deep down the page after Commands, Config and the Issue format, and it never says how stacking changes merging. When I come back to a project I don't reread it, and nothing at the end of a Run tells me what to do next.
+- **I keep forgetting the flow.** The flow I want is: Run 3 Issues, Land, review and merge their Pull Requests, Run 3 more. The README describes this as "The loop", but deep down the page after Commands, Config and the Issue format, and it never says how stacking changes merging. When I come back to a project I don't reread it, and nothing at the end of a Run tells me what to do next.
 - **Stacking failed once.** With `"stack": "run"`, a Run built Issue 08 on the branch of Issue 04, which had already been merged and deleted. The Gate passed only because that old base had no UI. The Run also didn't notice that Issues 04 and 08 were merged, so both were marked `done` by hand.
 - **GitHub setup is undocumented in practice.** Stacking needs the repo's "Automatically delete head branches" setting, which is mentioned only inside the Stacking section and which nothing checks.
 - **Browsers can't start in the sandbox.** In two Issues the Implementer tried Chromium, then Firefox, then WebKit, about 8 calls each, and screenshot evidence was missing at review. Sandcastle's Seatbelt profile has a fixed list of allowed Mach-port lookups, so the Preset can't allow browsers.
@@ -22,8 +22,8 @@ Evidence: `discovered-ai-tool/.scratch/stuck-candidates/retro-findings.md`, find
 Make the Preset tell me what to do at each point instead of relying on me to remember the README.
 
 - **`init` checks and sets up the machine and repo.** It checks the prerequisites and names whatever is missing with its fix. It offers to set up the token, to point `CLAUDE.md` at the Issue-format doc, to turn on stacking and, with my OK, to turn on "Automatically delete head branches" on GitHub. It ends with a numbered list of whatever is still left for me to do.
-- **The README leads with a Quick start and "The AFK loop".** One recommended way of working: write Issues first, then loop Run (`--count 3`) → Merge (bottom-up, with merge commits) → Land (`land-done`). Checklists for before I leave and for when I come back. From-source install moves to a Contributing section.
-- **A Run ends by printing the next steps:** which Pull Requests to merge and in what order, then `land-done`, plus any Issue that stopped and why.
+- **The README leads with a Quick start and "The AFK loop".** One recommended way of working: write Issues first, then loop Run (`--count 3`) → Land (`land-done`) → Merge (bottom-up, with merge commits). Land comes right after a Run, because a Run's catch-up is what marks merged Issues `done`. Checklists for before I leave and for when I come back. From-source install moves to a Contributing section.
+- **A Run ends by printing the next steps:** first `land-done` when the Run marked Issues `done`, then which Pull Requests to merge and in what order, plus any Issue that stopped and why.
 - **Stacking is reliable:** the Run's catch-up step detects merged Issues even when the local branch is deleted or the Issue file differs, and a Run never stacks on a merged branch. A Run with stacking on warns when "Automatically delete head branches" is off.
 - **A Run doesn't re-implement finished work.** When an Issue's branch already holds the finished work, the Run doesn't start another Implementer on it.
 - **Agents stop trying to launch browsers.** The Sandbox prompt section says browsers can't launch and visual checks are left to the human.
@@ -57,8 +57,8 @@ Land stays a manual step, run with `land-done`. Removing it (for example by havi
 ### The AFK loop in the README
 
 19. As a returning user, I want a section called "The AFK loop" right after Quick start, so that I find the flow without scrolling.
-20. As a user, I want the loop shown as three steps (Run `--count 3`, Merge, Land), so that I can remember it at a glance.
-21. As a user, I want writing and pushing Issues described as the step before the loop, so that the loop itself is only Run, Merge, Land.
+20. As a user, I want the loop shown as three steps (Run `--count 3`, Land, Merge), so that I can remember it at a glance.
+21. As a user, I want writing and pushing Issues described as the step before the loop, so that the loop itself is only Run, Land, Merge.
 22. As a user, I want a "Before you leave" checklist (on `main`, clean tree, Issues committed and pushed, token in `.env`, delete-head-branches on), so that a Run doesn't fail while I'm away.
 23. As a user, I want a "When you're back" checklist (read the Run's summary, handle `ready-for-human`, `paused` and `needs-info`), so that I know what to look at first.
 24. As a user, I want the Merge step to say "bottom-up, with merge commits", and why squash merges break a Stack, so that I don't break the Stack by merging out of order.
@@ -72,7 +72,7 @@ Land stays a manual step, run with `land-done`. Removing it (for example by havi
 29. As a user back at my desk, I want the Run to end with a "Next steps" block, so that I don't need the README to know what to do.
 30. As a user, I want it to list the open Pull Requests to merge in order, bottom of the Stack first, so that I merge them correctly.
 31. As a user without stacking, I want the list in Issue order, without the bottom-up wording, so that the advice fits my setup.
-32. As a user, I want it to end with "then run `land-done`" when there is anything to Land, so that I don't forget Land.
+32. As a user, I want it to tell me to run `land-done` first when there is anything to Land, so that I don't forget Land.
 33. As a user, I want it to name each Issue that stopped (`ready-for-human`, `paused`, `needs-info`) with what to do about it, so that I can unblock it.
 34. As a user, I want "Nothing to do" followed by the Land reminder when the Run only caught up, so that the last batch still gets Landed.
 

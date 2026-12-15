@@ -1,6 +1,6 @@
 # 05: `init` checks prerequisites and ends with "Next steps"
 
-Status: awaiting-merge
+Status: done
 Pull Request: https://github.com/layugjohann/sandcastle-pro/pull/42
 Blocked by: None
 

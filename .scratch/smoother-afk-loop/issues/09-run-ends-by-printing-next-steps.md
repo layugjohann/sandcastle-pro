@@ -1,6 +1,6 @@
 # 09: A Run ends by printing next steps
 
-Status: awaiting-merge
+Status: done
 Pull Request: https://github.com/layugjohann/sandcastle-pro/pull/44
 Blocked by: None
 

@@ -1,6 +1,6 @@
 # 04: A Run doesn't re-implement finished work
 
-Status: awaiting-merge
+Status: done
 Pull Request: https://github.com/layugjohann/sandcastle-pro/pull/41
 Blocked by: None
 

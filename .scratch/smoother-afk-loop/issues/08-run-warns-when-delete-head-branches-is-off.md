@@ -1,6 +1,6 @@
 # 08: A Run warns when delete-head-branches is off
 
-Status: awaiting-merge
+Status: done
 Pull Request: https://github.com/layugjohann/sandcastle-pro/pull/43
 Blocked by: None
 

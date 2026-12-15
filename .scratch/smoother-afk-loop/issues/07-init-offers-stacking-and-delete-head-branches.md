@@ -1,6 +1,6 @@
 # 07: `init` offers stacking and the delete-head-branches setting
 
-Status: awaiting-merge
+Status: done
 Pull Request: https://github.com/layugjohann/sandcastle-pro/pull/46
 Blocked by: 03, 05
 

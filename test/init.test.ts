@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -164,6 +164,7 @@ describe("init", () => {
       writeFile(dir, ".sandcastle/.env", "CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-x\n");
       writeFile(dir, ".sandcastle/CODING_STANDARDS.md", "# Project Coding Standards\n\n- Use tabs.\n");
       writeFile(dir, ".scratch/login/issues/01-form.md", "# 01: Form\n\nStatus: ready-for-agent\n");
+      writeFile(dir, "CLAUDE.md", "Issue format: docs/agents/sandcastle-pro-issues.md\n");
     }
 
     it("says the checks passed, and lists every setup step that is left, when nothing is set up yet", async () => {
@@ -174,13 +175,14 @@ describe("init", () => {
       expect(text()).toMatch(/Checks passed: Node 22\.11\.0, git at \/opt\/homebrew\/bin\/git/);
       expect(text()).not.toMatch(/✗/);
       const steps = nextSteps();
-      expect(steps).toHaveLength(4);
+      expect(steps).toHaveLength(5);
       expect(steps[0]).toMatch(/claude setup-token.*\.sandcastle\/\.env.*CLAUDE_CODE_OAUTH_TOKEN/);
       expect(steps[1]).toMatch(/\.sandcastle\/CODING_STANDARDS\.md/);
-      expect(steps[2]).toMatch(/first Issues/);
-      expect(steps[3]).toMatch(/land-done.*README|land-done.*#optional-helper-land-done/);
+      expect(steps[2]).toMatch(/docs\/agents\/sandcastle-pro-issues\.md/);
+      expect(steps[3]).toMatch(/first Issues/);
+      expect(steps[4]).toMatch(/land-done.*README|land-done.*#optional-helper-land-done/);
       expect(output).toContain("  1. " + steps[0]);
-      expect(output).toContain("  4. " + steps[3]);
+      expect(output).toContain("  5. " + steps[4]);
     });
 
     it("leaves out of Next steps what is already done", async () => {
@@ -195,6 +197,7 @@ describe("init", () => {
     it("leaves out only the steps that are done", async () => {
       writeFile(dir, ".sandcastle/.env", "CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-x\n");
       writeFile(dir, ".scratch/login/issues/01-form.md", "# 01: Form\n");
+      writeFile(dir, "CLAUDE.md", "See docs/agents/sandcastle-pro-issues.md\n");
 
       await initProject({ repoDir: dir, gate: ["true"], host, log });
 
@@ -253,6 +256,7 @@ describe("init", () => {
         writeFile(repo.dir, ".sandcastle/.env", "CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-x\n");
         writeFile(repo.dir, ".sandcastle/CODING_STANDARDS.md", "- Use tabs.\n");
         writeFile(repo.dir, ".scratch/login/issues/01-form.md", "# 01: Form\n");
+        writeFile(repo.dir, "CLAUDE.md", "See docs/agents/sandcastle-pro-issues.md\n");
       });
       afterEach(() => repo.cleanup());
 
@@ -298,7 +302,7 @@ describe("init", () => {
       await initProject({ repoDir: dir, gate: ["true"], platform: "darwin", host, log });
 
       const steps = nextSteps();
-      expect(steps).toHaveLength(6);
+      expect(steps).toHaveLength(7);
       expect(steps[0]).toMatch(/Node 20/);
       expect(steps[1]).toMatch(/brew install git/);
       expect(steps[2]).toMatch(/claude setup-token/);
@@ -612,6 +616,8 @@ describe("init", () => {
     beforeEach(() => {
       repo = createTempRepo();
       git(repo.dir, "remote", "add", "origin", "git@github.com:owner/repo.git");
+      // Already points to the Issue format, so Next steps holds only what these tests are about.
+      writeFile(repo.dir, "CLAUDE.md", "Issues: see docs/agents/sandcastle-pro-issues.md\n");
       writeFile(repo.dir, ".sandcastle/.env", "CLAUDE_CODE_OAUTH_TOKEN=sk-ant-oat01-x\n");
       writeFile(repo.dir, ".sandcastle/CODING_STANDARDS.md", "- Use tabs.\n");
       writeFile(repo.dir, ".scratch/login/issues/01-form.md", "# 01: Form\n");
@@ -757,6 +763,92 @@ describe("init", () => {
       const config = await loadConfig(repo.dir);
       expect(config.stack).toBe(false);
       expect(config.pullRequest).toBe(false);
+    });
+  });
+  describe("offering the CLAUDE.md pointer", () => {
+    const DOC = "docs/agents/sandcastle-pro-issues.md";
+    const MINE = "# My project\n\nIssues: see docs/agents/issue-tracker.md\n";
+    const nextSteps = () => {
+      const start = output.indexOf("Next steps:");
+      return start === -1 ? [] : output.slice(start + 1).map((line) => line.replace(/^ {2}\d+\. /, ""));
+    };
+    /** Answers the CLAUDE.md question with `answer`, and any other question with Enter. */
+    function answering(answer: string) {
+      const questions: string[] = [];
+      const ask = async (question: string) => {
+        questions.push(question);
+        return /CLAUDE\.md/.test(question) ? answer : "";
+      };
+      return { ask, questions };
+    }
+    const asked = (questions: string[]) => questions.some((q) => /CLAUDE\.md/.test(q));
+    const claudeMd = () => readFileSync(join(dir, "CLAUDE.md"), "utf8");
+
+    it("appends one line pointing to the Issue-format doc when the user says yes, changing nothing else", async () => {
+      writeFile(dir, "CLAUDE.md", MINE);
+      const user = answering("y");
+
+      await initProject({ repoDir: dir, gate: ["true"], ask: user.ask, host, log });
+
+      expect(asked(user.questions)).toBe(true);
+      const after = claudeMd();
+      expect(after.startsWith(MINE)).toBe(true);
+      const added = after.slice(MINE.length).trim();
+      expect(added.split("\n")).toHaveLength(1);
+      expect(added).toContain(DOC);
+      expect(output.join("\n")).toMatch(/^updated +CLAUDE\.md/m);
+      expect(nextSteps().some((step) => step.includes("CLAUDE.md"))).toBe(false);
+    });
+
+    it("keeps the last line of a CLAUDE.md without a trailing newline intact", async () => {
+      writeFile(dir, "CLAUDE.md", "# My project");
+
+      await initProject({ repoDir: dir, gate: ["true"], ask: answering("y").ask, host, log });
+
+      expect(claudeMd()).toMatch(/^# My project\n\n[^\n]*docs\/agents\/sandcastle-pro-issues\.md[^\n]*\n$/);
+    });
+
+    it.each([[""], ["n"]])("leaves CLAUDE.md alone when the user answers %j, and lists the line in Next steps", async (answer) => {
+      writeFile(dir, "CLAUDE.md", MINE);
+      const user = answering(answer);
+
+      await initProject({ repoDir: dir, gate: ["true"], ask: user.ask, host, log });
+
+      expect(asked(user.questions)).toBe(true);
+      expect(claudeMd()).toBe(MINE);
+      expect(nextSteps()).toContainEqual(expect.stringMatching(/CLAUDE\.md.*docs\/agents\/sandcastle-pro-issues\.md/));
+    });
+
+    it("asks nothing and lists nothing when CLAUDE.md already points to the doc", async () => {
+      const mine = `# My project\n\nRead ${DOC} before writing Issues.\n`;
+      writeFile(dir, "CLAUDE.md", mine);
+      const user = answering("y");
+
+      await initProject({ repoDir: dir, gate: ["true"], ask: user.ask, host, log });
+
+      expect(asked(user.questions)).toBe(false);
+      expect(claudeMd()).toBe(mine);
+      expect(nextSteps().some((step) => step.includes("CLAUDE.md"))).toBe(false);
+    });
+
+    it("asks nothing and creates no CLAUDE.md when there is none, but mentions the doc in Next steps", async () => {
+      const user = answering("y");
+
+      await initProject({ repoDir: dir, gate: ["true"], ask: user.ask, host, log });
+
+      expect(asked(user.questions)).toBe(false);
+      expect(existsSync(join(dir, "CLAUDE.md"))).toBe(false);
+      expect(nextSteps()).toContainEqual(expect.stringMatching(/Point your agents.*docs\/agents\/sandcastle-pro-issues\.md/));
+    });
+
+    it("asks nothing and appends nothing when non-interactive, and lists the line in Next steps", async () => {
+      writeFile(dir, "CLAUDE.md", MINE);
+
+      await initProject({ repoDir: dir, gate: ["true"], host, log });
+
+      expect(claudeMd()).toBe(MINE);
+      expect(output.join("\n")).not.toMatch(/\[y\/N\]/);
+      expect(nextSteps()).toContainEqual(expect.stringMatching(/CLAUDE\.md.*docs\/agents\/sandcastle-pro-issues\.md/));
     });
   });
 });

@@ -33,7 +33,7 @@ const exec = promisify(execFile);
 /** The native sandbox Sandcastle provides for each OS that has one. */
 const NATIVE_SANDBOXES: Partial<Record<NodeJS.Platform, string>> = { darwin: "Seatbelt", linux: "bubblewrap" };
 
-/** Makes a project ready for Runs. Never overwrites an existing file. */
+/** Makes a project ready for Runs. Never overwrites an existing file; may append to one with the user's OK. */
 export async function initProject({
   repoDir,
   gate,
@@ -85,6 +85,7 @@ export async function initProject({
   await writeNew(repoDir, ENV_EXAMPLE_FILE, ENV_EXAMPLE, log);
   await writeNew(repoDir, ISSUE_FORMAT_DOC, ISSUE_FORMAT, log);
   await addGitIgnoreEntries(repoDir, log);
+  const pointer = await offerClaudeMdPointer(repoDir, ask, log);
 
   log("");
   if (gate !== undefined && !configExists) {
@@ -102,7 +103,7 @@ export async function initProject({
   const steps = [
     ...checks.failed.map((check) => check.fix),
     ...(gitHubStep === undefined ? [] : [gitHubStep]),
-    ...(await setupLeft(repoDir, host)),
+    ...(await setupLeft(repoDir, host, pointer)),
   ];
   if (steps.length === 0) {
     log("Next steps: nothing left to set up. Run `npx sandcastle-pro run`.");
@@ -188,7 +189,7 @@ function reportChecks({ failed, passed }: Checks, log: (line: string) => void): 
 const LAND_DONE_DOCS = "https://github.com/layugjohann/sandcastle-pro#optional-helper-land-done";
 
 /** The setup steps the user still has to do in this project, in the order to do them. */
-async function setupLeft(repoDir: string, host: Host): Promise<string[]> {
+async function setupLeft(repoDir: string, host: Host, pointer: PointerState): Promise<string[]> {
   const steps: string[] = [];
   if (!hasCredential(repoDir)) {
     steps.push(
@@ -200,6 +201,13 @@ async function setupLeft(repoDir: string, host: Host): Promise<string[]> {
   const hasRules = project !== undefined && (project.mustRules.length > 0 || project.rules.split("\n").some((line) => /^\s*[^#\s]/.test(line)));
   if (!hasRules) {
     steps.push(`Add rules for this codebase to ${PROJECT_CODING_STANDARDS}.`);
+  }
+  if (pointer === "missing") {
+    steps.push(`Add this line to ${CLAUDE_MD}, so agents read the Issue format Runs use: ${CLAUDE_MD_POINTER}`);
+  } else if (pointer === "no-file") {
+    steps.push(
+      `Point your agents' instructions (e.g. a ${CLAUDE_MD}) at ${ISSUE_FORMAT_DOC}, so they read the Issue format Runs use.`,
+    );
   }
   if (!(await hasIssues(repoDir))) {
     steps.push(`Write your first Issues under .scratch/<feature>/issues/ (format: ${ISSUE_FORMAT_DOC}), then run \`npx sandcastle-pro run\`.`);
@@ -341,6 +349,33 @@ async function offerDeleteHeadBranches(
   }
 }
 
+const ISSUE_FORMAT_DOC = "docs/agents/sandcastle-pro-issues.md";
+const CLAUDE_MD = "CLAUDE.md";
+
+/** The line appended to `CLAUDE.md`. It names {@link ISSUE_FORMAT_DOC}, which is how its presence is detected. */
+const CLAUDE_MD_POINTER = `Issues for sandcastle-pro Runs: read \`${ISSUE_FORMAT_DOC}\` for their format and statuses.`;
+
+/** Whether `CLAUDE.md` points to the Issue-format doc once the offer is over. */
+type PointerState = "present" | "missing" | "no-file";
+
+/**
+ * Offers to append {@link CLAUDE_MD_POINTER} to `CLAUDE.md` when it exists and doesn't mention the
+ * Issue-format doc yet. Defaults to no; without `ask`, nothing is asked or appended. Only ever appends.
+ */
+async function offerClaudeMdPointer(repoDir: string, ask: InitOptions["ask"], log: (line: string) => void): Promise<PointerState> {
+  const path = join(repoDir, CLAUDE_MD);
+  const existing = await readOptional(path);
+  if (existing === undefined) return "no-file";
+  if (existing.includes(ISSUE_FORMAT_DOC)) return "present";
+  if (!ask) return "missing";
+  log(`${CLAUDE_MD} doesn't point to ${ISSUE_FORMAT_DOC}, so agents may read another Issue format.`);
+  if (!/^\s*y/i.test(await ask(`  Append a line to ${CLAUDE_MD} that points to it? [y/N] `))) return "missing";
+  const separator = existing === "" ? "" : existing.endsWith("\n") ? "\n" : "\n\n";
+  await appendFile(path, `${separator}${CLAUDE_MD_POINTER}\n`);
+  log(`updated  ${CLAUDE_MD} (points to ${ISSUE_FORMAT_DOC})`);
+  return "present";
+}
+
 /** Appends the entries `.gitignore` lacks, creating it if needed. Existing lines are never changed. */
 async function addGitIgnoreEntries(repoDir: string, log: (line: string) => void): Promise<void> {
   const path = join(repoDir, ".gitignore");
@@ -382,7 +417,6 @@ ${OAUTH_TOKEN}=
 # ${API_KEY}=
 `;
 
-const ISSUE_FORMAT_DOC = "docs/agents/sandcastle-pro-issues.md";
 
 const ISSUE_FORMAT = `# Issue format for sandcastle-pro
 

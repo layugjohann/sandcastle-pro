@@ -144,7 +144,7 @@ describe("land-done", () => {
     expect(result.status).toBe(1);
     expect(result.stdout).toContain("Mark Issue 01 as done");
     expect(result.stderr).toContain("the commit was made");
-    expect(result.stderr).toMatch(/git pull --rebase.*then.*git push/);
+    expect(result.stderr).toMatch(/git pull --rebase --autostash.*then.*git push/);
     expect(git(repo, "log", "-1", "--format=%s")).toBe("Mark Issue 01 as done");
     expect(git(repo, "rev-parse", "HEAD^")).toBe(before);
     expect(git(origin, "rev-parse", "main")).toBe(remote);

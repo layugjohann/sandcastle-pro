@@ -19,6 +19,9 @@ export interface PullRequestRequest {
   body: string;
 }
 
+/** Whether the repo deletes a Pull Request's head branch once it is merged, or `unknown` when that can't be read. */
+export type DeleteHeadBranches = "on" | "off" | "unknown";
+
 /** As `gh pr view --json state` reports it. */
 export type PullRequestState = "OPEN" | "CLOSED" | "MERGED";
 
@@ -36,6 +39,11 @@ export interface Publisher {
   push(branch: string): Promise<void>;
   /** The Pull Request's state and base branch on GitHub. Throws when they can't be read. */
   state(url: string): Promise<PullRequestStatus>;
+  /**
+   * Reads, never changes, the repo's "Automatically delete head branches" setting. Returns `unknown` instead of
+   * throwing when it can't be read.
+   */
+  deletesHeadBranches(): Promise<DeleteHeadBranches>;
 }
 
 /** The production Publisher: `git push -u origin <branch>`, then `gh pr create` with the body in a file. */
@@ -75,6 +83,18 @@ export function createGitHubPublisher(repoDir: string): Publisher {
         throw new Error(`gh pr view reported no base branch: ${stdout.trim()}`);
       }
       return { state, base: baseRefName };
+    },
+
+    async deletesHeadBranches() {
+      try {
+        const stdout = await run("gh", ["repo", "view", "--json", "deleteBranchOnMerge"], repoDir);
+        const { deleteBranchOnMerge } = JSON.parse(stdout) as { deleteBranchOnMerge?: unknown };
+        if (deleteBranchOnMerge === true) return "on";
+        if (deleteBranchOnMerge === false) return "off";
+        return "unknown";
+      } catch {
+        return "unknown";
+      }
     },
   };
 }

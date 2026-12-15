@@ -1,6 +1,7 @@
 # 12: A Review Session's Findings survive a late turn
 
-Status: in-progress
+Status: awaiting-merge
+Pull Request: https://github.com/layugjohann/sandcastle-pro/pull/49
 Blocked by: None
 
 Spec: none. Found in the Run of 2026-12-15, the same mechanism Issue 04's diagnosis describes for the Implementer.
@@ -40,3 +41,5 @@ Usage: Implementer 110 input, 24,340 output, 89,671 cache creation, 3,876,013 ca
 **Gate passed**: every command exited 0 (log: `.sandcastle/logs/gate-12-2026-12-15T17-16-31-446Z.log`).
 
 Usage: Body writer 2 input, 1,297 output, 28,613 cache creation, 12,013 cache read.
+
+**Pull Request opened**: https://github.com/layugjohann/sandcastle-pro/pull/49

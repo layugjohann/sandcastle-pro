@@ -94,7 +94,7 @@ A Run:
 1. **Catches up.** If any Pull Requests were merged into the target branch, it pulls the target branch and marks their Issues `done`. GitHub's merged state decides this, even when the Issue's branch was deleted or its Issue file was edited. The merged Issue file replaces local edits to it, and no other file is touched. A Run never stacks a new Issue on an Issue whose Pull Request is merged, or whose state it can't read. It warns instead.
 2. **Picks Issues.** It resumes a `paused` Issue first, then picks the lowest-numbered `ready-for-agent` Issue whose blockers are done.
 3. **Builds each Issue** on branch `issue/NN-slug`: Implementer, Review Session, then the Gate. The Implementer stops as soon as it prints the completion signal. If a newly started Issue's branch already has commits, for example because the Issue was set back to `ready-for-agent`, the Run skips the Implementer and goes straight to the Review Session and the Gate.
-4. **Finishes each Issue.** If the Gate passes, the Issue becomes `awaiting-merge`, and with `pullRequest` on, the branch is pushed and a Pull Request opened. If the Gate fails or a Critical Finding stays unfixed, the Issue becomes `ready-for-human` and the Run stops. At the usage limit, the Issue becomes `paused` and the Run stops.
+4. **Finishes each Issue.** If the Gate passes, the Issue becomes `awaiting-merge`, and with `pullRequest` on, the branch is pushed and a Pull Request opened. If the Gate fails or a Critical Finding stays unfixed, the Issue becomes `ready-for-human` and the Run stops. If the Review Session ends without a valid block of Findings, the Gate doesn't run: the Issue becomes `ready-for-human` and the Run goes on to the next Issue. At the usage limit, the Issue becomes `paused` and the Run stops.
 
 Run it from the target branch (usually `main`), with a clean working tree. It exits with code 1 when an Issue failed the Gate or kept an unfixed Critical Finding. It prints the token usage per Issue at the end.
 
@@ -148,7 +148,7 @@ Blocked by: None
 |---|---|---|
 | `needs-triage` | you | Not evaluated yet. |
 | `ready-for-agent` | you | Fully specified. A Run may pick it. |
-| `ready-for-human` | you or a Run | Needs a person. A Run sets it when the Gate fails or a Critical Finding stays unfixed. |
+| `ready-for-human` | you or a Run | Needs a person. A Run sets it when the Gate fails, a Critical Finding stays unfixed or the Review Session returns no Findings. |
 | `wontfix` | you | Won't be done. |
 | `in-progress` | Run | A Run is working on it. |
 | `paused` | Run | Hit the usage limit. The next Run resumes it first. |

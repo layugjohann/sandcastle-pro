@@ -6,9 +6,13 @@ import { STAGE_NAMES, type Stage, type TokenUsage } from "./agent.js";
  */
 export type IssueUsage = Partial<Record<Stage, TokenUsage | undefined>>;
 
-/** One line: each called stage's input, output, cache creation and cache read tokens, "unknown" where not reported. */
+/**
+ * One line: each called stage's input, output, cache creation and cache read tokens, "unknown" where not reported.
+ * "No usage." when the Run called no stage, as for an Issue it sent back without working on it.
+ */
 export function formatUsage(usage: IssueUsage): string {
   const called = (Object.keys(STAGE_NAMES) as Stage[]).filter((stage) => stage in usage);
+  if (called.length === 0) return "No usage.";
   const stages = called.map((stage) => `${STAGE_NAMES[stage]} ${formatStage(usage[stage])}`);
   return `Usage: ${stages.join("; ")}.`;
 }

@@ -76,7 +76,13 @@ export type IssueResult =
    * With `"stack": "run"`, a `ready-for-agent` Issue whose `Stacked on:` branch is no longer the top of the Stack, so it
    * went to `ready-for-human` without being worked on. `top` is the top's branch, or the target branch when the Stack is empty.
    */
-  | ({ outcome: "base-moved"; base: string; top: string } & IssueOutcomeDetails);
+  | ({
+      outcome: "base-moved";
+      base: string;
+      top: string;
+      /** The way out, for the Next steps: rebase onto the top, or restart on it. */
+      nextStep: string;
+    } & IssueOutcomeDetails);
 
 export interface RunResult {
   /** The Issues this Run processed, in order. Empty when none was ready. */
@@ -127,7 +133,8 @@ export async function runWorkflow(options: RunOptions): Promise<RunResult> {
     ...caughtUp.stranded.map((issue) => ({ issue, status: "ready-for-human" as const })),
     ...issues.flatMap((r) => {
       const status = STOPPED_STATUS[r.outcome];
-      return status ? [{ issue: r.issue, status }] : [];
+      if (!status) return [];
+      return [r.outcome === "base-moved" ? { issue: r.issue, status, nextStep: r.nextStep } : { issue: r.issue, status }];
     }),
   ];
   log(
@@ -649,40 +656,79 @@ async function isMerged(repoDir: string, branch: string, target: string): Promis
 }
 
 /**
- * Sends a `ready-for-agent` Issue to `ready-for-human` when its recorded Base Issue is no longer the top of the Stack,
- * since starting it there would make a second branch on that Base Issue and split the Stack. Returns undefined when the
- * Issue may start: its Base Issue is still the top, it has no `Stacked on:` line, or it is paused.
+ * Whether the Base Issue whose branch is `base` has its work on the target branch: it is `done`, or its Pull Request
+ * is merged into the target branch, or, without a Pull Request, its branch is. A state that can't be read counts as
+ * unmerged.
  */
-async function sendBackIfBaseMoved(issue: Issue, base: string, options: IssueContext): Promise<IssueResult | undefined> {
+async function isBaseIssueMerged(base: string, { store, publisher, repoDir, targetBranch }: IssueContext): Promise<boolean> {
+  const baseIssue = await store.byBranch(base);
+  if (!baseIssue) return false;
+  if (baseIssue.status === "done") return true;
+  if (!baseIssue.pullRequest) return isMerged(repoDir, base, targetBranch);
+  try {
+    const status = await publisher.state(baseIssue.pullRequest);
+    return status.state === "MERGED" && status.base === targetBranch;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Checks a `ready-for-agent` Issue's recorded Base Issue against the top of the Stack before it starts. Returns the
+ * Issue to start, or the result of sending it to `ready-for-human`.
+ *
+ * - Its Base Issue is still the top, it has no `Stacked on:` line, or it is paused: it starts as it is.
+ * - Its Base Issue is merged into the target branch and nothing else is awaiting merge: the target branch is the top,
+ *   so the `Stacked on:` line is removed, with a comment saying why, and it starts from the target branch.
+ * - Otherwise its base is no longer the top, and starting it there would make a second branch on that base and split
+ *   the Stack, so it goes to `ready-for-human`.
+ */
+async function checkRecordedBase(issue: Issue, base: string, options: IssueContext): Promise<{ start: Issue } | { result: IssueResult }> {
   const { currentTop } = issue;
   const { store, log, targetBranch } = options;
-  if (currentTop === undefined || issue.stackedOn === undefined) return undefined;
+  if (currentTop === undefined || issue.stackedOn === undefined) return { start: issue };
   const top = currentTop?.branch ?? targetBranch;
-  if (base === top) return undefined;
+  if (base === top) return { start: issue };
   const recorded = await store.byBranch(base);
+  const merged = await isBaseIssueMerged(base, options);
   const recordedText = recorded ? `Issue ${recorded.id}'s branch \`${base}\`` : `\`${base}\``;
+  if (merged && currentTop === null) {
+    await store.clearStackedOn(issue);
+    await store.comment(
+      issue,
+      `**Base Issue merged**: this Issue was stacked on ${recordedText}, whose work is now on the target branch \`${targetBranch}\`, and nothing is awaiting merge. The Run removed the \`Stacked on:\` line and started it from \`${targetBranch}\`.`,
+    );
+    log(`Issue ${issue.id} was stacked on ${base}, which is merged into ${targetBranch}, so the Run removed its Stacked on: line and starts it from ${targetBranch}.`);
+    const restacked = await store.byBranch(issue.branch);
+    if (!restacked) throw new Error(`Issue ${issue.id}'s file is gone: ${issue.path}`);
+    return { start: restacked };
+  }
   const topText = currentTop
     ? `the top of the Stack is now Issue ${currentTop.id} (\`${top}\`${currentTop.pullRequest ? `, ${currentTop.pullRequest}` : ""})`
     : `nothing is awaiting merge, so the top of the Stack is now the target branch \`${top}\``;
+  const mergedText = merged ? `, whose work is already on the target branch \`${targetBranch}\`` : "";
   const rebase = currentTop
     ? `rebase \`${issue.branch}\` onto \`${top}\` and change the \`Stacked on:\` line to \`${top}\``
     : `rebase \`${issue.branch}\` onto \`${top}\` and remove the \`Stacked on:\` line`;
+  const restart = `delete \`${issue.branch}\` and remove the \`Stacked on:\` line`;
   await store.comment(
     issue,
-    `**Base Issue is no longer the top**: this Issue is stacked on ${recordedText}, but ${topText}. Starting it on its recorded Base Issue would split the Stack in two, so the Run did not start it. Either ${rebase}, then set it back to ready-for-agent; or delete \`${issue.branch}\` and remove the \`Stacked on:\` line, then set it back to ready-for-agent so it restarts on the top of the Stack.`,
+    `**Base Issue is no longer the top**: this Issue is stacked on ${recordedText}${mergedText}, but ${topText}. Starting it on its recorded Base Issue would split the Stack in two, so the Run did not start it. Either ${rebase}, then set it back to ready-for-agent; or ${restart}, then set it back to ready-for-agent so it restarts on the top of the Stack.`,
   );
   await store.transition(issue, "ready-for-human");
   log(`Issue ${issue.id} is stacked on ${base}, but the top of the Stack is now ${top}, so it goes to ready-for-human.`);
-  return { outcome: "base-moved", issue, branch: issue.branch, base, top, usage: {} };
+  const nextStep = `${rebase}, or ${restart}; then set \`ready-for-agent\``;
+  return { result: { outcome: "base-moved", issue, branch: issue.branch, base, top, nextStep, usage: {} } };
 }
 
-async function runIssue(issue: Issue, options: IssueContext): Promise<IssueResult> {
+async function runIssue(picked: Issue, options: IssueContext): Promise<IssueResult> {
   const { repoDir, log, store, config } = options;
+  const checked = await checkRecordedBase(picked, baseOf(picked, options.targetBranch), options);
+  if ("result" in checked) return checked.result;
+  const issue = checked.start;
   const { branch } = issue;
   // The branch this Issue's work is measured from and published against: its Base Issue's, for a Stacked Issue.
   const base = baseOf(issue, options.targetBranch);
-  const moved = await sendBackIfBaseMoved(issue, base, options);
-  if (moved) return moved;
   if (base !== options.targetBranch && !(await branchExists(repoDir, base))) {
     // The recorded base is what the work is built on: never silently rebuild it on the target branch.
     await store.comment(

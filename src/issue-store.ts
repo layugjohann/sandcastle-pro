@@ -131,6 +131,8 @@ export interface IssueStore {
   recordPullRequest(issue: Issue, url: string): Promise<void>;
   /** Records the branch a Stacked Issue is based on as a `Stacked on:` line near the top, replacing any earlier one. */
   recordStackedOn(issue: Issue, branch: string): Promise<void>;
+  /** Removes the Issue's `Stacked on:` line, so its base is the target branch. */
+  clearStackedOn(issue: Issue): Promise<void>;
 }
 
 const ISSUE_FILE = /^(\d+)-(.+)\.md$/;
@@ -485,6 +487,10 @@ export function createIssueStore(repoDir: string, options: IssueStoreOptions = {
       const line = stackedOnLine(headerOf(text), branch);
       await writeFile(issue.path, withHeaderLine(text, STACKED_ON_LINE, line, (h) => insertStackedOn(h, line)));
     },
+
+    async clearStackedOn(issue) {
+      await writeFile(issue.path, withoutStackedOn(await readFile(issue.path, "utf8")));
+    },
   };
 }
 
@@ -513,7 +519,8 @@ function insertAfterTitle(text: string, line: string): string {
 /**
  * Merges the working copy's Issue file into the Issue branch's copy, never overwriting the branch's copy: the result
  * is `branchCopy` (with the Implementer's ticked boxes and any comments of its own), with the working copy's
- * `Status:`, `Pull Request:` and `Stacked on:` lines, followed by the comments the working copy added since `base`. `base` is the
+ * `Status:`, `Pull Request:` and `Stacked on:` lines (dropping the branch's `Stacked on:` line when the working copy
+ * has none), followed by the comments the working copy added since `base`. `base` is the
  * file both last agreed on: the target branch's committed version, or the file last merged onto the branch.
  * Throws when the working copy's comments do not extend `base`'s, since the added comments can't be told apart.
  */
@@ -536,11 +543,18 @@ export function mergeIssueFile(branchCopy: string, working: string, base: string
     );
   }
   const stackedOn = STACKED_ON_LINE.exec(header)?.[0];
-  if (stackedOn !== undefined) merged = withHeaderLine(merged, STACKED_ON_LINE, stackedOn, (h) => insertStackedOn(h, stackedOn));
+  // A working copy without the line is based on the target branch, as when a Run dropped a merged Base Issue.
+  merged = stackedOn === undefined ? withoutStackedOn(merged) : withHeaderLine(merged, STACKED_ON_LINE, stackedOn, (h) => insertStackedOn(h, stackedOn));
   if (added === "") return merged;
   merged = merged.replace(/\s*$/, "\n");
   if (!/^## Comments[ \t]*$/m.test(merged)) merged += "\n## Comments\n";
   return `${merged}\n${added}\n`;
+}
+
+/** `text` without the `Stacked on:` line above `## Comments`. */
+function withoutStackedOn(text: string): string {
+  const header = headerOf(text);
+  return header.replace(new RegExp(`${STACKED_ON_LINE.source}\\n?`, "m"), "") + text.slice(header.length);
 }
 
 /** The text below `## Comments`, or empty when there is no such heading. */

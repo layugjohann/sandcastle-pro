@@ -1,6 +1,6 @@
 # 17: A reused branch catches up with its base before the Review Session and the Gate
 
-Status: awaiting-merge
+Status: done
 Pull Request: https://github.com/layugjohann/sandcastle-pro/pull/58
 Blocked by: None
 

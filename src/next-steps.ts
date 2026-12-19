@@ -46,9 +46,14 @@ export function formatNextSteps(input: NextStepsInput): string {
   const elsewhere = alreadyMerged.filter(({ into }) => into !== targetBranch);
   if (toMerge.length === 0 && stopped.length === 0 && elsewhere.length === 0) {
     if (catchUpFailure !== undefined) return lines.join("\n");
-    // A Run that only caught up: nothing to merge or unblock, but the last batch may still need Landing.
-    lines.push("- Nothing to do.");
-    if (done.length > 0) lines.push(`- Run \`land-done\` to Land ${which}, which this Run marked done.`);
+    // A Run that only caught up: nothing to merge or unblock, but the last batch may still need Landing, so
+    // "Nothing to do" is only said when there is truly nothing left for the human.
+    if (done.length === 0) {
+      lines.push("- Nothing to do.");
+      return lines.join("\n");
+    }
+    lines.push("- Nothing for a Run to do.");
+    lines.push(`- Run \`land-done\` to Land ${which}, which this Run marked done.`);
     return lines.join("\n");
   }
   if (done.length > 0) lines.push(`- First run \`land-done\` to Land ${which}, which this Run marked done.`);
@@ -70,7 +75,7 @@ export function formatNextSteps(input: NextStepsInput): string {
   }
   if (toMerge.length > 0) {
     const merged = pullRequest ? "those Pull Requests" : "those branches";
-    lines.push(`- Once ${merged} are merged, the next Run marks their Issues done; then run \`land-done\` again.`);
+    lines.push(`- Once ${merged} are merged, the next Run marks their Issues done; then run \`land-done\`${done.length > 0 ? " again" : ""}.`);
   }
   return lines.join("\n");
 }

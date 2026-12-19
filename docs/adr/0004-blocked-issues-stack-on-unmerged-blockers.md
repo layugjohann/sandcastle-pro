@@ -6,5 +6,5 @@ Amends 0002 and 0003. Under 0002 an Issue starts only when every blocker is `don
 
 - `stack` requires `pullRequest`, merge commits rather than squash merges, and ideally `delete_branch_on_merge`. A squash merge leaves the blocker's original commits on the stacked branch.
 - An Issue with two or more unmerged blockers still waits. Chains have no depth cap, so `--count` is the only limit on the review queue.
-- An Issue is `done` only when its Pull Request was merged into the target branch. A Stacked Issue merged into its blocker's branch stays `awaiting-merge`, and the Run logs a warning.
+- An Issue is `done` only when its Pull Request was merged into the target branch. A Stacked Issue merged into its blocker's branch stays `awaiting-merge`, and the Run logs a warning, until its Pull Request's merge commit or head commit reaches the target branch on `origin` (added by Issue 15, after the human merged a Stacked Issue into its blocker's branch by mistake). Then it is `done` like any other merged Issue.
 - The Run never rebases a Stacked Issue when its blocker changes. If a blocker's Pull Request is closed without merging, its Stacked Issues go to `ready-for-human`.

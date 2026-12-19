@@ -25,11 +25,18 @@ export type DeleteHeadBranches = "on" | "off" | "unknown";
 /** As `gh pr view --json state` reports it. */
 export type PullRequestState = "OPEN" | "CLOSED" | "MERGED";
 
-/** A Pull Request's state and the branch it merges (or was merged) into, as `gh pr view --json state,baseRefName` reports them. */
+/**
+ * A Pull Request's state and the branch it merges (or was merged) into, as
+ * `gh pr view --json state,baseRefName,mergeCommit,headRefOid` reports them.
+ */
 export interface PullRequestStatus {
   state: PullRequestState;
   /** The Pull Request's base branch. GitHub retargets it when its old base branch is deleted on merge. */
   base: string;
+  /** The commit GitHub made when it merged the Pull Request, when it is merged and GitHub reports one. */
+  mergeCommit?: string;
+  /** The commit at the tip of the Pull Request's head branch, when GitHub reports one. */
+  head?: string;
 }
 
 export interface Publisher {
@@ -74,15 +81,23 @@ export function createGitHubPublisher(repoDir: string): Publisher {
     },
 
     async state(url) {
-      const stdout = await run("gh", ["pr", "view", url, "--json", "state,baseRefName"], repoDir);
-      const { state, baseRefName } = JSON.parse(stdout) as { state?: unknown; baseRefName?: unknown };
+      const stdout = await run("gh", ["pr", "view", url, "--json", "state,baseRefName,mergeCommit,headRefOid"], repoDir);
+      const { state, baseRefName, mergeCommit, headRefOid } = JSON.parse(stdout) as {
+        state?: unknown;
+        baseRefName?: unknown;
+        mergeCommit?: { oid?: unknown } | null;
+        headRefOid?: unknown;
+      };
       if (state !== "OPEN" && state !== "CLOSED" && state !== "MERGED") {
         throw new Error(`gh pr view reported an unknown state: ${stdout.trim()}`);
       }
       if (typeof baseRefName !== "string" || baseRefName === "") {
         throw new Error(`gh pr view reported no base branch: ${stdout.trim()}`);
       }
-      return { state, base: baseRefName };
+      const status: PullRequestStatus = { state, base: baseRefName };
+      if (typeof mergeCommit?.oid === "string" && mergeCommit.oid !== "") status.mergeCommit = mergeCommit.oid;
+      if (typeof headRefOid === "string" && headRefOid !== "") status.head = headRefOid;
+      return status;
     },
 
     async deletesHeadBranches() {

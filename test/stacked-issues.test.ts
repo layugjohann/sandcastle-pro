@@ -534,7 +534,140 @@ describe("Detecting merges of Stacked Issues", () => {
     expect(statusOf(A)).toBe("awaiting-merge");
     expect(statusOf(B)).toBe("awaiting-merge");
     expect(output.join("\n")).toContain(
-      `Warning: Issue 02's Pull Request ${PR_B} was merged into issue/01-first, not the target branch main, so it stays awaiting-merge. Merge its Base Issue's Pull Request first`,
+      `Warning: Issue 02's Pull Request ${PR_B} was merged into issue/01-first, not the target branch main, so it stays awaiting-merge until issue/01-first is merged into main too.`,
+    );
+  });
+
+  describe("when its Pull Request was merged into its Base Issue's branch, and then the Base Issue into the target branch", () => {
+    beforeEach(() => {
+      // The slip from the mock AFK loop: Pull Request 2 merged into issue/01-first, then Pull Request 1 into main.
+      mergeOnOrigin(origin, "issue/01-first", "issue/02-second");
+      mergeOnOrigin(origin, "main", "issue/01-first");
+      // The Run that opened Pull Request 2 left 02's file edited in the working copy, which blocked the pull.
+      expect(git(repo.dir, "status", "--porcelain", "--", B)).not.toBe("");
+    });
+
+    it.each([
+      ["its merge commit", () => ({ mergeCommit: git(origin, "rev-parse", "main^2") }), true],
+      ["its head commit", () => ({ head: git(repo.dir, "rev-parse", "issue/02-second") }), true],
+      ["the Issue's local branch tip", () => ({}), false],
+    ])("marks it done, caught up, when %s is in the target branch on origin", async (_, commits, deleteBranch) => {
+      const reported = commits();
+      // Only GitHub's commits can tell, as when the human deleted the local branch.
+      if (deleteBranch) git(repo.dir, "branch", "-D", "issue/02-second");
+      const publisher = fakePublisher({
+        states: { [PR_A]: { state: "MERGED", base: "main" }, [PR_B]: { state: "MERGED", base: "issue/01-first", ...reported } },
+      });
+
+      const result = await runWorkflow({ repoDir: repo.dir, agent: fakeAgent(repo.dir), publisher, config: config(true), log });
+
+      expect(statusOf(A)).toBe("done");
+      expect(statusOf(B)).toBe("done");
+      expect(result.done.map((i) => i.id).sort()).toEqual(["01", "02"]);
+      expect(git(repo.dir, "rev-parse", "HEAD")).toBe(git(origin, "rev-parse", "main"));
+      expect(repo.read("b.txt")).toBe("B-MARKER\n");
+      const text = output.join("\n");
+      expect(text).toContain(`Issue 01 is done: its Pull Request ${PR_A} is merged.`);
+      expect(text).toContain(`Issue 02 is done: its Pull Request ${PR_B} is merged.`);
+      expect(text).not.toMatch(/Warning/);
+      expect(output.at(-1)).toBe("Next steps:\n- Nothing to do.\n- Run `land-done` to Land Issues 01, 02, which this Run marked done.");
+    });
+  });
+
+  it("keeps it awaiting-merge, and lists it to merge its Base Issue's branch rather than its own Pull Request, while that work is not in the target branch", async () => {
+    mergeOnOrigin(origin, "issue/01-first", "issue/02-second");
+    const publisher = fakePublisher({
+      states: {
+        [PR_A]: { state: "OPEN", base: "main" },
+        [PR_B]: { state: "MERGED", base: "issue/01-first", mergeCommit: git(origin, "rev-parse", "issue/01-first") },
+      },
+    });
+
+    await runWorkflow({ repoDir: repo.dir, agent: fakeAgent(repo.dir), publisher, config: config(true), log });
+
+    expect(statusOf(B)).toBe("awaiting-merge");
+    expect(output.at(-1)!.split("\n")).toEqual([
+      "Next steps:",
+      "- Merge these Pull Requests from the bottom up, with merge commits:",
+      `  1. Issue 01: ${PR_A}`,
+      `- Issue 02's Pull Request ${PR_B} was merged into issue/01-first, not main: merge issue/01-first into main, and the next Run marks Issue 02 done.`,
+      "- Once those Pull Requests are merged, the next Run marks their Issues done; then run `land-done` again.",
+    ]);
+  });
+
+  describe("when catch-up's pull fails", () => {
+    const states = { [PR_A]: { state: "MERGED" as const, base: "main" }, [PR_B]: { state: "MERGED" as const, base: "main" } };
+
+    it("starts the Next steps with why and how to fix it when local changes block the pull, and lists no merged Pull Request", async () => {
+      mergeOnOrigin(origin, "main", "issue/01-first", "issue/02-second");
+      // A local edit the pull would overwrite: README.md changed on origin, and in the working copy.
+      const clone = mkdtempSync(join(tmpdir(), "sandcastle-pro-clone-"));
+      try {
+        git(clone, "clone", "-q", origin, ".");
+        git(clone, "config", "user.email", "test@example.com");
+        git(clone, "config", "user.name", "Test");
+        git(clone, "config", "commit.gpgsign", "false");
+        writeFileSync(join(clone, "README.md"), "# changed on origin\n");
+        git(clone, "commit", "-q", "-am", "Change README");
+        git(clone, "push", "-q", "origin", "main");
+      } finally {
+        rmSync(clone, { recursive: true, force: true });
+      }
+      repo.write("README.md", "# changed locally\n");
+
+      await runWorkflow({ repoDir: repo.dir, agent: fakeAgent(repo.dir), publisher: fakePublisher({ states }), config: config(true), log });
+
+      expect(statusOf(A)).toBe("awaiting-merge");
+      expect(statusOf(B)).toBe("awaiting-merge");
+      expect(output.at(-1)).toBe(
+        "Next steps:\n- Catch-up couldn't pull main: the working copy has local changes to README.md: run `git stash`, run again, then `git stash pop`.",
+      );
+    });
+
+    it("says local commits block the fast-forward, and how to fix it", async () => {
+      mergeOnOrigin(origin, "main", "issue/01-first", "issue/02-second");
+      repo.write("diverged.txt", "local\n");
+      git(repo.dir, "add", "diverged.txt");
+      git(repo.dir, "commit", "-q", "-m", "diverge");
+
+      await runWorkflow({ repoDir: repo.dir, agent: fakeAgent(repo.dir), publisher: fakePublisher({ states }), config: config(true), log });
+
+      expect(statusOf(B)).toBe("awaiting-merge");
+      const steps = output.at(-1)!.split("\n");
+      expect(steps[1]).toBe(
+        "- Catch-up couldn't pull main: local main has commits that origin's main doesn't, so it can't fast-forward: run `git pull --rebase origin main`, then run again.",
+      );
+      expect(output.at(-1)).not.toContain("Merge these Pull Requests");
+    });
+  });
+
+  it("stops before catch-up when the working copy has unmerged files, naming them and how to resolve them", async () => {
+    mergeOnOrigin(origin, "main", "issue/01-first", "issue/02-second");
+    // A merge that stopped on a conflict in README.md.
+    git(repo.dir, "checkout", "-q", "-b", "conflicting");
+    repo.write("README.md", "# theirs\n");
+    repo.commitAll("theirs");
+    git(repo.dir, "checkout", "-q", "main");
+    repo.write("README.md", "# ours\n");
+    git(repo.dir, "commit", "-q", "-m", "ours", "--", "README.md");
+    expect(() => git(repo.dir, "merge", "-q", "conflicting")).toThrow();
+    const before = git(repo.dir, "rev-parse", "HEAD");
+    const agent = fakeAgent(repo.dir);
+    const publisher = fakePublisher({ states: { [PR_A]: { state: "MERGED", base: "main" }, [PR_B]: { state: "MERGED", base: "main" } } });
+
+    const result = await runWorkflow({ repoDir: repo.dir, agent, publisher, config: config(true), log });
+
+    expect(result).toEqual({ issues: [], done: [] });
+    expect(publisher.stateLookups).toEqual([]);
+    expect(agent.calls).toEqual([]);
+    expect(git(repo.dir, "rev-parse", "HEAD")).toBe(before);
+    expect(statusOf(B)).toBe("awaiting-merge");
+    expect(output.join("\n")).toBe(
+      [
+        "The Run stopped before catch-up: the working copy has unmerged files from a merge that stopped on a conflict: README.md.",
+        "Next steps:",
+        "- Resolve the conflict in each file and `git add` it, or run `git checkout HEAD -- <file>` to drop its local changes; then run again.",
+      ].join("\n"),
     );
   });
 

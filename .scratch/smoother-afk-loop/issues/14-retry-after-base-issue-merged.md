@@ -1,7 +1,8 @@
 # 14: A Stacked Issue can be retried after its Base Issue is merged
 
-Status: ready-for-agent
+Status: in-progress
 Blocked by: None
+Stacked on: issue/16-next-steps-wording-and-needs-info-threshold
 
 Spec: none. Found in the mock AFK loop test of 2026-12-16 (throwaway repo `afk-loop-mock`).
 
@@ -26,3 +27,48 @@ Spec: none. Found in the mock AFK loop test of 2026-12-16 (throwaway repo `afk-l
 **Implementer note**: when the recorded Base Issue is merged but another Issue is now the top of the Stack, the Run still sends the Issue to `ready-for-human` (the comment says the Base Issue's work is already on the target branch). Starting it from the target branch then would leave two tops, and the next Run would start nothing. Only when nothing is awaiting merge does the Run drop the `Stacked on:` line and start it. `mergeIssueFile` now also drops a leftover `Stacked on:` line from the branch's copy when the working copy has none, so the Pull Request's Issue file matches. `base-missing` and `review-failed` still exit 1, and the README now lists them.
 
 **Human, 2026-12-19: first checkbox reworded.** The Implementer followed ADR 0005 and the Review Session flagged the old wording as a Spec disagreement. The human reworded the first checkbox to match and confirmed the rewording: a merged Base Issue restarts the Issue from the target branch only when nothing else is `awaiting-merge`; otherwise it goes to `ready-for-human`. This is not a Spec disagreement.
+
+Usage: Implementer 64 input, 20,307 output, 86,067 cache creation, 2,308,971 cache read; Review Session 14 input, 6,370 output, 51,833 cache creation, 317,280 cache read.
+
+**Review Session: Non-critical Findings**
+
+- isBaseIssueMerged in src/run-workflow.ts silently discards an error reading the Pull Request's state (`catch { return false; }`). The Preset Coding Standards ask for errors to be handled with a message, so it should at least log a warning, as markMergedIssuesDone does.
+- isBaseIssueMerged repeats the merge check in markMergedIssuesDone (Pull Request MERGED into the target branch, or isMerged on the branch without a Pull Request); one shared helper would serve both.
+- checkRecordedBase does three jobs: the 'Base Issue merged' restart, the wording of the 'base moved' message and the 'base moved' outcome. It could be split along those lines.
+- When the Base Issue's Pull Request was squash-merged, the restarted Issue's leftover branch still carries the Base Issue's original commits, so the Review Session's diff against the target branch would include that work again. The new regression test only covers an ordinary merge.
+
+**Review Session: Spec disagreement (not acted on)**
+
+- Issue 14's first checkbox says a merged Base Issue always means removing the `Stacked on:` line and starting the Issue. The Implementer does that only when nothing is awaiting merge; otherwise the Issue still goes to ready-for-human, because starting it from the target branch while another Issue is the top would make a second top, which ADR 0005 forbids. Following the ADR seems right, but the Issue's wording should be updated to match.
+
+**Implementer skipped**: issue/14-retry-after-base-issue-merged already has 1 commit ahead of issue/16-next-steps-wording-and-needs-info-threshold, so the Run skips the Implementer and goes straight to the Review Session and the Gate.
+
+Usage: Review Session 12 input, 5,157 output, 34,281 cache creation, 217,042 cache read.
+
+**Review Session: Non-critical Findings**
+
+- When the Base Issue's Pull Request was squash-merged, the restarted Issue reuses its leftover branch, which still carries the Base Issue's original commits. The Review Session's diff and the Pull Request against the target branch would include that work again. The regression test only covers an ordinary merge commit.
+- isBaseIssueMerged in src/run-workflow.ts hides an error reading the Pull Request's state (`catch { return false; }`) without logging a warning, against the Preset Coding Standard on handling errors.
+- isBaseIssueMerged repeats the merge check in markMergedIssuesDone (Pull Request MERGED into the target branch, or isMerged on the branch without a Pull Request); one shared helper would serve both.
+- checkRecordedBase does three jobs (the 'Base Issue merged' restart, the wording of the 'base moved' message, and the 'base moved' outcome) and could be split along those lines.
+
+**Review Session: Spec disagreement (not acted on)**
+
+- Issue 14's original first checkbox says a merged Base Issue always means removing the `Stacked on:` line and starting the Issue. The Implementer does that only when nothing is awaiting merge, because otherwise there would be a second top, which ADR 0005 forbids, and reworded the checkbox to match. Following the ADR seems right, but the human should confirm the rewording.
+
+**Human, 2026-12-19: first checkbox reworded.** The Implementer followed ADR 0005 and the Review Session flagged the old wording as a Spec disagreement. The human reworded the first checkbox to match and confirmed the rewording: a merged Base Issue restarts the Issue from the target branch only when nothing else is `awaiting-merge`; otherwise it goes to `ready-for-human`. This is not a Spec disagreement.
+
+**Implementer skipped**: issue/14-retry-after-base-issue-merged already has 2 commits ahead of issue/16-next-steps-wording-and-needs-info-threshold, so the Run skips the Implementer and goes straight to the Review Session and the Gate.
+
+Usage: Review Session 10 input, 3,669 output, 31,201 cache creation, 170,315 cache read.
+
+**Review Session: Non-critical Findings**
+
+- When the Base Issue's Pull Request was squash-merged, the restarted Issue reuses its leftover branch, which still carries the Base Issue's original commits, so the Review Session's diff and the Pull Request against the target branch would include that work again. The regression test only covers an ordinary merge commit.
+- isBaseIssueMerged in src/run-workflow.ts swallows an error reading the Pull Request's state (`catch { return false; }`) without logging a warning, against the Preset Coding Standard on handling errors.
+- isBaseIssueMerged repeats the merge check in markMergedIssuesDone (Pull Request MERGED into the target branch, or isMerged on the branch without a Pull Request); one shared helper would serve both.
+- checkRecordedBase does three jobs (the 'Base Issue merged' restart, the wording of the 'base moved' message, and the 'base moved' outcome) and could be split along those lines.
+
+**Gate passed**: every command exited 0 (log: `.sandcastle/logs/gate-14-2026-12-19T10-10-49-808Z.log`).
+
+Usage: Body writer 2 input, 1,557 output, 29,920 cache creation, 12,023 cache read.

@@ -1,6 +1,7 @@
 # 17: A reused branch catches up with its base before the Review Session and the Gate
 
-Status: in-progress
+Status: awaiting-merge
+Pull Request: https://github.com/layugjohann/sandcastle-pro/pull/58
 Blocked by: None
 
 Spec: none. Found in the mock AFK loop test of 2026-12-19 (throwaway branch `mock/afk-loop-test` in this repo, since deleted).
@@ -42,3 +43,5 @@ Usage: Implementer 42 input, 17,146 output, 89,002 cache creation, 1,536,761 cac
 **Gate passed**: every command exited 0 (log: `.sandcastle/logs/gate-17-2026-12-19T11-01-08-650Z.log`).
 
 Usage: Body writer 2 input, 1,491 output, 27,716 cache creation, 12,023 cache read.
+
+**Pull Request opened**: https://github.com/layugjohann/sandcastle-pro/pull/58

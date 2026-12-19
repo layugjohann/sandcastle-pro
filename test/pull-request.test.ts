@@ -644,17 +644,19 @@ describe("The Issue file on the Pull Request", () => {
       expect(repo.read(FILE)).toContain("**Did not merge main into issue/01-first**");
     });
 
-    it("does not merge the target branch when it conflicts in code, and says so on the Issue", async () => {
+    it("does not merge the target branch when it conflicts in code, and sends the Issue to the human without a Pull Request", async () => {
       await failThenRetry({ "feature.txt": "changed on main\n" });
       const before = git(repo.dir, "rev-parse", "issue/01-first");
       const publisher = fakePublisher({ pushFrom: repo.dir });
 
-      await runWorkflow({ repoDir: repo.dir, agent: fakeAgent(repo.dir), publisher, config, log });
+      const result = await runWorkflow({ repoDir: repo.dir, agent: fakeAgent(repo.dir), publisher, config, log });
 
-      expect(publisher.published.map((p) => p.branch)).toEqual(["issue/01-first"]);
-      expect(git(repo.dir, "rev-list", "--merges", `${before}..issue/01-first`)).toBe("");
+      expect(result.issues[0]).toMatchObject({ outcome: "base-conflict", conflicts: ["feature.txt"] });
+      expect(publisher.published).toEqual([]);
+      expect(git(repo.dir, "rev-parse", "issue/01-first")).toBe(before);
       expect(repo.read("feature.txt")).toBe("changed on main\n");
-      expect(repo.read(FILE)).toContain("**Did not merge main into issue/01-first**");
+      expect(statusOf()).toBe("ready-for-human");
+      expect(repo.read(FILE)).toContain("**Could not merge main into issue/01-first**");
       expect(repo.read(FILE)).toContain("merging it conflicts in `feature.txt`");
       expect(git(repo.dir, "worktree", "list", "--porcelain").match(/^worktree /gm)).toHaveLength(1);
     });
@@ -712,5 +714,101 @@ describe("The Issue file on the Pull Request", () => {
     expect(result.issues[0]).toMatchObject({ pullRequest: { published: true, url: URL, error: expect.stringContaining("PUSH-FAILED-MARKER") } });
     expect(output.join("\n")).toContain(`Warning: The Pull Request was opened at ${URL}, but`);
     expect(output.join("\n")).not.toContain("Could not publish the Pull Request");
+  });
+});
+
+describe("A reused branch behind its base", () => {
+  let repo: TempRepo;
+  let output: string[];
+  const log = (line: string) => output.push(line);
+  const FIRST = `${ISSUES}/01-first.md`;
+  const TEXT = "src/text.ts";
+  const ORIGINAL = "export const a = 1;\n";
+  const statusOf = () => /^Status:\s*(\S+)/m.exec(repo.read(FIRST))?.[1];
+
+  beforeEach(() => {
+    repo = createTempRepo();
+    output = [];
+    repo.write(".scratch/feature/spec.md", "# Spec: feature\n\nSpec body.\n");
+    repo.write(FIRST, issueFile({ title: "01: First slice", status: "ready-for-agent" }));
+    repo.write(`${ISSUES}/02-second.md`, issueFile({ title: "02: Second slice", status: "ready-for-agent" }));
+    repo.write(TEXT, ORIGINAL);
+    repo.commitAll("add issues");
+  });
+  afterEach(() => repo.cleanup());
+
+  /**
+   * As in the evidence: Issue 01 stops in Run 1 with its work on its branch; its sibling Issue 02 passes the Gate in
+   * Run 2 with `sibling`, and is merged into main; the human sets Issue 01 back to ready-for-agent and commits it.
+   */
+  async function siblingMergedThenRetry(sibling: Record<string, string>): Promise<void> {
+    const first = { [TEXT]: `${ORIGINAL}export const first = "FIRST";\n` };
+    await runWorkflow({ repoDir: repo.dir, agent: fakeAgent(repo.dir, { files: first }), config: configWithGate(["false"]), log });
+    expect(statusOf()).toBe("ready-for-human");
+    await runWorkflow({ repoDir: repo.dir, agent: fakeAgent(repo.dir, { files: sibling }), config: configWithGate(["true"]), log });
+    git(repo.dir, "merge", "-q", "--no-ff", "-m", "Merge Issue 02", "issue/02-second");
+    repo.write(FIRST, repo.read(FIRST).replace(/^Status: .*$/m, "Status: ready-for-agent"));
+    repo.commitAll("Retry Issue 01");
+    output = [];
+  }
+
+  it("merges the base into the branch before the Review Session and the Gate when the merge is clean", async () => {
+    await siblingMergedThenRetry({ "src/other.ts": "export const second = \"SECOND\";\n" });
+    const before = git(repo.dir, "rev-parse", "issue/01-first");
+    let baseInBranchAtReview = false;
+    const agent = fakeAgent(repo.dir, {
+      onCall: (call) => {
+        if (call.stage !== "review-session") return;
+        baseInBranchAtReview = git(repo.dir, "merge-base", "main", "issue/01-first") === git(repo.dir, "rev-parse", "main");
+      },
+    });
+    const publisher = fakePublisher();
+
+    // The Gate fails unless the merged sibling's work is on the branch it checks.
+    const result = await runWorkflow({ repoDir: repo.dir, agent, publisher, config: withPullRequests(["test -f src/other.ts"]), log });
+
+    expect(agent.calls.map((c) => c.stage)).toEqual(["review-session", "body-writer"]);
+    expect(baseInBranchAtReview).toBe(true);
+    expect(result.issues[0]).toMatchObject({ outcome: "awaiting-merge", pullRequest: { published: true } });
+    expect(publisher.published.map((p) => p.branch)).toEqual(["issue/01-first"]);
+    const merges = git(repo.dir, "log", "--merges", "--first-parent", "--format=%s", `${before}..issue/01-first`).split("\n");
+    expect(merges).toEqual(["Merge main into issue/01-first"]);
+    expect(git(repo.dir, "show", `issue/01-first:${TEXT}`)).toContain("FIRST");
+    expect(repo.read(FIRST)).toMatch(/\*\*Merged main into issue\/01-first\*\*[\s\S]*\*\*Gate passed\*\*/);
+  });
+
+  it("sends the Issue to ready-for-human, with no Review Session, Gate or Pull Request, when the merge conflicts", async () => {
+    await siblingMergedThenRetry({ [TEXT]: `${ORIGINAL}export const second = "SECOND";\n` });
+    const before = git(repo.dir, "rev-parse", "issue/01-first");
+    const agent = fakeAgent(repo.dir);
+    const publisher = fakePublisher();
+
+    const result = await runWorkflow({ repoDir: repo.dir, agent, publisher, config: withPullRequests(["true"]), log });
+
+    expect(agent.calls).toEqual([]);
+    expect(publisher.published).toEqual([]);
+    expect(result.issues[0]).toMatchObject({ outcome: "base-conflict", base: "main", conflicts: [TEXT] });
+    expect(git(repo.dir, "rev-parse", "issue/01-first")).toBe(before);
+    expect(git(repo.dir, "worktree", "list", "--porcelain").match(/^worktree /gm)).toHaveLength(1);
+    expect(statusOf()).toBe("ready-for-human");
+    const file = repo.read(FIRST);
+    expect(file).toContain("**Could not merge main into issue/01-first**");
+    expect(file).toContain(`merging it conflicts in \`${TEXT}\``);
+    expect(file.split("**Implementer skipped**")[1]).not.toMatch(/\*\*Gate|Usage:/);
+    expect(output.join("\n")).toContain(
+      "- Issue 01 is ready-for-human: merge `main` into `issue/01-first`, resolve the conflicts, then set `ready-for-agent`.",
+    );
+  });
+
+  it("merges nothing when the reused branch is already up to date with its base", async () => {
+    await runWorkflow({ repoDir: repo.dir, agent: fakeAgent(repo.dir), config: configWithGate(["false"]), log });
+    repo.write(FIRST, repo.read(FIRST).replace(/^Status: .*$/m, "Status: ready-for-agent"));
+    const before = git(repo.dir, "rev-parse", "issue/01-first");
+
+    const result = await runWorkflow({ repoDir: repo.dir, agent: fakeAgent(repo.dir), publisher: fakePublisher(), config: withPullRequests(["true"]), log });
+
+    expect(result.issues[0]).toMatchObject({ outcome: "awaiting-merge" });
+    expect(git(repo.dir, "rev-list", "--merges", `${before}..issue/01-first`)).toBe("");
+    expect(repo.read(FIRST)).not.toMatch(/Merged main into|merge main into/i);
   });
 });

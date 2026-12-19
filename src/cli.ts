@@ -30,7 +30,7 @@ const USAGE = `Usage: npx sandcastle-pro init [--gate CMD ...] [--sandbox native
  * The outcomes that make `run` exit 1, as the README lists them. An Issue sent back because its Base Issue is no longer
  * the top of the Stack is not one: nothing failed, the Stack moved on.
  */
-const FAILED = new Set<IssueResult["outcome"]>(["gate-failed", "critical-unfixed", "review-failed", "base-missing"]);
+const FAILED = new Set<IssueResult["outcome"]>(["gate-failed", "critical-unfixed", "review-failed", "base-missing", "base-conflict"]);
 
 async function main(argv: string[]): Promise<number> {
   const [command, ...rest] = argv;

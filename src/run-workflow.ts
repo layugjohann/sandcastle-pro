@@ -82,7 +82,13 @@ export type IssueResult =
       top: string;
       /** The way out, for the Next steps: rebase onto the top, or restart on it. */
       nextStep: string;
-    } & IssueOutcomeDetails);
+    } & IssueOutcomeDetails)
+  /**
+   * A reused branch behind its base whose merge with the base conflicts outside the Issue file, or fails, so it went to
+   * `ready-for-human` before the Review Session, with the branch left as it was. `conflicts` is empty when the merge failed
+   * for another reason.
+   */
+  | ({ outcome: "base-conflict"; base: string; conflicts: string[]; nextStep: string } & IssueOutcomeDetails);
 
 export interface RunResult {
   /** The Issues this Run processed, in order. Empty when none was ready. */
@@ -134,7 +140,7 @@ export async function runWorkflow(options: RunOptions): Promise<RunResult> {
     ...issues.flatMap((r) => {
       const status = STOPPED_STATUS[r.outcome];
       if (!status) return [];
-      return [r.outcome === "base-moved" ? { issue: r.issue, status, nextStep: r.nextStep } : { issue: r.issue, status }];
+      return [r.outcome === "base-moved" || r.outcome === "base-conflict" ? { issue: r.issue, status, nextStep: r.nextStep } : { issue: r.issue, status }];
     }),
   ];
   log(
@@ -162,6 +168,7 @@ const STOPPED_STATUS: Record<IssueResult["outcome"], StoppedIssue["status"] | un
   "review-failed": "ready-for-human",
   "base-missing": "ready-for-human",
   "base-moved": "ready-for-human",
+  "base-conflict": "ready-for-human",
 };
 
 const DELETE_HEAD_BRANCHES_SETTING = `"Automatically delete head branches" (Settings → General → Pull Requests)`;
@@ -757,6 +764,8 @@ async function runIssue(picked: Issue, options: IssueContext): Promise<IssueResu
     const note = `${branch} already has ${done} ahead of ${base}, so the Run skips the Implementer and goes straight to the Review Session and the Gate.`;
     await store.comment(issue, `**Implementer skipped**: ${note}`);
     log(`Issue ${issue.id}: ${note}`);
+    const conflicted = await catchUpWithBase(issue, base, usage, options);
+    if (conflicted) return conflicted;
   } else if (resume?.stage !== "review-session") {
     const implemented = await implement(issue, options, { model, effort, base, resumeSession: resume?.sessionId });
     usage.implementer = implemented.usage;
@@ -843,7 +852,8 @@ async function runIssue(picked: Issue, options: IssueContext): Promise<IssueResu
   const stackedOn = await baseIssueOf(base, options);
   const bodyInput: PullRequestBodyInput = { gateOutput: gate.output, findings: review.findings, usage, stackedOn };
   const body = written.body !== undefined ? buildWrittenPullRequestBody(written.body, bodyInput) : buildPullRequestBody(bodyInput, written.note);
-  const pullRequest = await publishPullRequest(issue, base, body, stackedOn, options);
+  // A reused branch was already merged with its base before the Review Session; the base hasn't moved since.
+  const pullRequest = await publishPullRequest(issue, base, body, stackedOn, options, { baseMerged: done !== undefined });
   // Even when publishing failed, the work passed the Gate and waits for the human: the branch is still there.
   await store.transition(issue, "awaiting-merge");
   const published = pullRequest.published
@@ -992,7 +1002,7 @@ async function restoreBranch(
  * and the Issue file is merged onto the branch and pushed again, so the working copy's file matches the branch
  * tip. When publishing fails, the branch is put back as it was, so the Issue-file commit never lingers on it. The
  * host does all this, never the sandbox. A failure is commented on the Issue and returned rather than thrown, so
- * the Run carries on.
+ * the Run carries on. `baseMerged` says `catchUpWithBase` already tried merging `base` in, so it is not tried again.
  */
 async function publishPullRequest(
   issue: Issue,
@@ -1000,6 +1010,7 @@ async function publishPullRequest(
   body: string,
   stackedOn: StackedOnBaseIssue | undefined,
   options: IssueContext,
+  { baseMerged }: { baseMerged: boolean },
 ): Promise<PublishResult> {
   const { store, publisher, repoDir, log } = options;
   const commitMessage = `Record Issue ${issue.id}'s Run comments`;
@@ -1008,7 +1019,7 @@ async function publishPullRequest(
   let url: string;
   let merged: string;
   try {
-    await mergeBaseIntoBranch(repoDir, issue, base, file, store);
+    if (!baseMerged) await mergeBaseIntoBranch(repoDir, issue, base, file, store);
     merged = await commitIssueFile(repoDir, issue, (await showFile(repoDir, base, file)) ?? "", commitMessage);
     ({ url } = await publisher.publish({
       branch: issue.branch,
@@ -1047,10 +1058,8 @@ async function publishPullRequest(
 /**
  * Merges `base` into the Issue's branch when `base` changed the Issue file since the branch was cut from it, as when
  * the human commits a retried Issue's file on the target branch. Without it, the Issue-file commit `commitIssueFile`
- * makes would conflict with `base`'s copy in the Pull Request. A conflict in the Issue file alone is resolved with
- * `mergeIssueFile`: the branch's copy, with `base`'s header lines and the comments `base` added, as long as that is all
- * `base` changed in it (see `onlyHeaderLinesAndComments`). A conflict anywhere
- * else, or a merge that fails for another reason, is not merged: the branch is left as it was and the Issue says why.
+ * makes would conflict with `base`'s copy in the Pull Request. See `tryMergeBase` for how a conflict is handled; when
+ * the merge doesn't happen, the branch is left as it was and the Issue says why.
  */
 async function mergeBaseIntoBranch(repoDir: string, issue: Issue, base: string, file: string, store: IssueStore): Promise<void> {
   const { branch } = issue;
@@ -1058,18 +1067,43 @@ async function mergeBaseIntoBranch(repoDir: string, issue: Issue, base: string, 
   if (baseCopy === undefined) return;
   const forkPoint = await git(repoDir, "merge-base", branch, base);
   if (forkPoint === (await git(repoDir, "rev-parse", base))) return;
-  const forkCopy = await showFile(repoDir, forkPoint, file);
-  if (forkCopy === baseCopy) return;
+  if ((await showFile(repoDir, forkPoint, file)) === baseCopy) return;
+  const failed = await tryMergeBase(repoDir, branch, base, file);
+  if (failed === undefined) return;
+  await store.comment(issue, didNotMergeComment(base, branch, file, failed.problem));
+}
 
+/** Why `tryMergeBase` left the branch as it was, and the files that conflicted, if any. */
+interface BaseMergeFailure {
+  problem: string;
+  /** The conflicting files; empty when the merge failed for another reason. */
+  conflicts: string[];
+  /** The only conflict was in the Issue file, which could not be resolved with `mergeIssueFile`. */
+  issueFileOnly: boolean;
+}
+
+function didNotMergeComment(base: string, branch: string, file: string, problem: string): string {
+  return `**Did not merge ${base} into ${branch}**: ${base} changed \`${file}\` since the branch was cut, but ${problem}. The Pull Request may conflict in \`${file}\`.`;
+}
+
+/**
+ * Merges `base` into `branch` with a merge commit, in a worktree of its own. A conflict in the Issue file `file` alone
+ * is resolved with `mergeIssueFile`: the branch's copy, with `base`'s header lines and the comments `base` added, as long
+ * as that is all `base` changed in it (see `onlyHeaderLinesAndComments`). A conflict anywhere else, or a merge that fails
+ * for another reason, is aborted, leaving the branch as it was, and returned. Undefined when the merge was made.
+ */
+async function tryMergeBase(repoDir: string, branch: string, base: string, file: string): Promise<BaseMergeFailure | undefined> {
+  const baseCopy = await showFile(repoDir, base, file);
+  const forkCopy = await showFile(repoDir, await git(repoDir, "merge-base", branch, base), file);
   const message = `Merge ${base} into ${branch}`;
-  const problem = await withWorktree(repoDir, branch, async (dir): Promise<string | undefined> => {
+  return withWorktree(repoDir, branch, async (dir): Promise<BaseMergeFailure | undefined> => {
     try {
       await git(dir, "merge", "-q", "--no-ff", "--no-verify", "-m", message, base);
       return undefined;
     } catch (error) {
       const conflicted = (await git(dir, "diff", "--name-only", "--diff-filter=U")).split("\n").filter((f) => f !== "");
       const branchCopy = await showFile(dir, "HEAD", file);
-      if (conflicted.length === 1 && conflicted[0] === file && branchCopy !== undefined) {
+      if (conflicted.length === 1 && conflicted[0] === file && branchCopy !== undefined && baseCopy !== undefined) {
         try {
           if (!onlyHeaderLinesAndComments(forkCopy ?? "", baseCopy)) {
             throw new Error(`${base} edited it beyond its \`Status:\`, \`Pull Request:\` and \`Stacked on:\` lines and its comments`);
@@ -1080,22 +1114,55 @@ async function mergeBaseIntoBranch(repoDir: string, issue: Issue, base: string, 
           return undefined;
         } catch (resolveError) {
           await git(dir, "merge", "--abort");
-          return `its copy of ${file} could not be merged: ${errorMessage(resolveError)}`;
+          return { problem: `its copy of ${file} could not be merged: ${errorMessage(resolveError)}`, conflicts: [file], issueFileOnly: true };
         }
       }
       if (conflicted.length > 0) {
         await git(dir, "merge", "--abort");
-        return `merging it conflicts in ${conflicted.map((f) => `\`${f}\``).join(", ")}`;
+        return { problem: `merging it conflicts in ${conflicted.map((f) => `\`${f}\``).join(", ")}`, conflicts: conflicted, issueFileOnly: false };
       }
       await git(dir, "merge", "--abort").catch(() => undefined);
-      return `the merge failed: ${errorMessage(error)}`;
+      return { problem: `the merge failed: ${errorMessage(error)}`, conflicts: [], issueFileOnly: false };
     }
   });
-  if (problem === undefined) return;
+}
+
+/**
+ * Brings a reused branch up to date with `base` before the Review Session and the Gate, so they check what the Pull
+ * Request will merge. Does nothing when the branch already has every commit of `base`. Otherwise merges `base` in with
+ * a merge commit (see `tryMergeBase`). A conflict in the Issue file alone that can't be resolved is commented, as at
+ * publishing, and the Issue goes on. Any other conflict, or a failed merge, leaves the branch as it was and sends the
+ * Issue to `ready-for-human`, returning its result.
+ */
+async function catchUpWithBase(issue: Issue, base: string, usage: IssueUsage, options: IssueContext): Promise<IssueResult | undefined> {
+  const { repoDir, store, log } = options;
+  const { branch } = issue;
+  const behind = Number(await git(repoDir, "rev-list", "--count", `${branch}..${base}`));
+  if (behind === 0) return undefined;
+  const file = relative(repoDir, issue.path);
+  const commits = behind === 1 ? "1 commit" : `${behind} commits`;
+  const failed = await tryMergeBase(repoDir, branch, base, file);
+  if (failed === undefined) {
+    const note = `${base} has ${commits} that ${branch} doesn't, so the Run merged ${base} into ${branch} before the Review Session and the Gate.`;
+    await store.comment(issue, `**Merged ${base} into ${branch}**: ${note}`);
+    log(`Issue ${issue.id}: ${note}`);
+    return undefined;
+  }
+  if (failed.issueFileOnly) {
+    await store.comment(issue, didNotMergeComment(base, branch, file, failed.problem));
+    log(`Issue ${issue.id}: did not merge ${base} into ${branch}: ${failed.problem}.`);
+    return undefined;
+  }
+  const files = failed.conflicts.map((f) => `\`${f}\``).join(", ");
+  const why = failed.conflicts.length > 0 ? `merging it conflicts in ${files}` : failed.problem;
+  const nextStep = `merge \`${base}\` into \`${branch}\`, resolve the conflicts, then set \`ready-for-agent\``;
   await store.comment(
     issue,
-    `**Did not merge ${base} into ${branch}**: ${base} changed \`${file}\` since the branch was cut, but ${problem}. The Pull Request may conflict in \`${file}\`.`,
+    `**Could not merge ${base} into ${branch}**: ${base} has ${commits} that ${branch} doesn't, but ${why}. The branch is left as it was, and the Run did not run the Review Session or the Gate, or open a Pull Request. Merge \`${base}\` into \`${branch}\`, resolve the conflicts, then set this Issue back to ready-for-agent.`,
   );
+  await store.transition(issue, "ready-for-human");
+  log(`Issue ${issue.id}: ${branch} is behind ${base}, and ${why}, so it goes to ready-for-human.`);
+  return { outcome: "base-conflict", issue, branch, base, conflicts: failed.conflicts, nextStep, usage };
 }
 
 /**

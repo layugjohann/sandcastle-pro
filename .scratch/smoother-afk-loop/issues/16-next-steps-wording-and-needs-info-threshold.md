@@ -1,7 +1,8 @@
 # 16: Next steps wording, and needs-info only for real Spec disagreements
 
-Status: ready-for-agent
+Status: in-progress
 Blocked by: None
+Stacked on: issue/15-pull-request-merged-into-its-base-branch
 
 Spec: `.scratch/smoother-afk-loop/spec.md` (user stories 29–34). Found in the mock AFK loop test of 2026-12-16 (throwaway repo `afk-loop-mock`).
 
@@ -18,3 +19,11 @@ Spec: `.scratch/smoother-afk-loop/spec.md` (user stories 29–34). Found in the 
 - [x] The review prompt says a Spec disagreement is one where meeting the Issue would break the Spec, or the Spec is impossible or contradicts itself. A redundant step, a wording nit or a missing detail the Implementer reasonably filled in is a non-critical Finding, not a Spec disagreement.
 - [x] Tests for the two wording cases in the existing next-steps tests, and a prompt test that the review prompt contains the needs-info threshold.
 - [x] `npm run check` passes.
+
+## Comments
+
+Usage: Implementer 26 input, 4,900 output, 37,700 cache creation, 511,198 cache read; Review Session 18 input, 3,251 output, 31,346 cache creation, 326,359 cache read.
+
+**Gate passed**: every command exited 0 (log: `.sandcastle/logs/gate-16-2026-12-19T07-41-43-321Z.log`).
+
+Usage: Body writer 2 input, 1,468 output, 27,165 cache creation, 12,023 cache read.

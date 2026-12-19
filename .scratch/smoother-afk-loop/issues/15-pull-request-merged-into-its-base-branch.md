@@ -1,6 +1,7 @@
 # 15: Recover from a Pull Request merged into its Base Issue's branch
 
-Status: in-progress
+Status: awaiting-merge
+Pull Request: https://github.com/layugjohann/sandcastle-pro/pull/51
 Blocked by: None
 Stacked on: issue/13-retried-issue-file-merges-cleanly
 
@@ -36,3 +37,7 @@ Usage: Implementer 44 input, 22,968 output, 83,699 cache creation, 1,461,148 cac
 **Gate passed**: every command exited 0 (log: `.sandcastle/logs/gate-15-2026-12-19T07-33-10-389Z.log`).
 
 Usage: Body writer 2 input, 1,238 output, 32,169 cache creation, 12,023 cache read.
+
+**Pull Request opened**: https://github.com/layugjohann/sandcastle-pro/pull/51
+
+Stacked on Base Issue 13: this Pull Request targets `issue/13-retried-issue-file-merges-cleanly`, the branch of https://github.com/layugjohann/sandcastle-pro/pull/50. Merge that Pull Request first.

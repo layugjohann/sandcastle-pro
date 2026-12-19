@@ -1,6 +1,6 @@
 # 13: A retried Issue's Pull Request merges cleanly
 
-Status: ready-for-agent
+Status: in-progress
 Blocked by: None
 
 Spec: none. Found in the mock AFK loop test of 2026-12-16 (throwaway repo `afk-loop-mock`). It happened twice, on Pull Requests 1 and 3.
@@ -20,3 +20,15 @@ Spec: none. Found in the mock AFK loop test of 2026-12-16 (throwaway repo `afk-l
 - [x] Changes outside the Issue file never land on the branch this way unless the base branch really moved. If merging the base branch would conflict in code, the Run doesn't merge it: it comments on the Issue and publishes as it does today.
 - [x] A regression test: an Issue with a leftover branch, whose file was committed on the target branch with an extra comment, gets a Pull Request branch that `git merge-tree` merges into the target branch without conflict.
 - [x] `npm run check` passes.
+
+## Comments
+
+Usage: Implementer 28 input, 11,716 output, 44,326 cache creation, 545,111 cache read; Review Session 24 input, 8,810 output, 35,901 cache creation, 430,068 cache read.
+
+**Review Session: Non-critical Findings**
+
+- mergeBaseIntoBranch in src/run-workflow.ts does several things: decides whether to merge, runs the merge, resolves an Issue-file conflict, sorts out failures and comments on the Issue. The conflict handling inside the worktree callback could be split into its own function at that seam.
+
+**Gate passed**: every command exited 0 (log: `.sandcastle/logs/gate-13-2026-12-19T07-11-22-013Z.log`).
+
+Usage: Body writer 2 input, 1,401 output, 21,088 cache creation, 12,023 cache read.

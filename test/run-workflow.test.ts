@@ -346,7 +346,7 @@ describe("Next steps at the end of a Run", () => {
       "- Merge these Pull Requests:",
       "  1. Issue 01: https://github.com/owner/repo/pull/1",
       "  2. Issue 02: https://github.com/owner/repo/pull/2",
-      "- Once those Pull Requests are merged, the next Run marks their Issues done; then run `land-done` again.",
+      "- Once those Pull Requests are merged, the next Run marks their Issues done; then run `land-done`.",
     ]);
     expect(nextSteps()).not.toContain("land-done` to Land");
   });
@@ -361,7 +361,7 @@ describe("Next steps at the end of a Run", () => {
       "Next steps:",
       "- Merge these branches into main:",
       "  1. Issue 01: `issue/01-first`",
-      "- Once those branches are merged, the next Run marks their Issues done; then run `land-done` again.",
+      "- Once those branches are merged, the next Run marks their Issues done; then run `land-done`.",
     ]);
   });
 
@@ -402,7 +402,7 @@ describe("Next steps at the end of a Run", () => {
     ]);
   });
 
-  it("prints Nothing to do, then the land-done reminder, when the Run only caught up", async () => {
+  it("prints Nothing for a Run to do, then the land-done reminder, when the Run only caught up", async () => {
     repo.write(`${ISSUES}/01-merged.md`, issueFile({ title: "01", status: "awaiting-merge" }));
     repo.write(`${ISSUES}/02-merged.md`, issueFile({ title: "02", status: "awaiting-merge" }));
     repo.commitAll("add issues");
@@ -418,9 +418,11 @@ describe("Next steps at the end of a Run", () => {
 
     expect(nextSteps().split("\n")).toEqual([
       "Next steps:",
-      "- Nothing to do.",
+      "- Nothing for a Run to do.",
       "- Run `land-done` to Land Issues 01, 02, which this Run marked done.",
     ]);
+    // Landing is left for the human, so no line of the Run may say there is nothing to do.
+    expect(output.join("\n")).not.toContain("Nothing to do");
   });
 
   it("prints only Nothing to do when nothing was caught up", async () => {
@@ -580,6 +582,23 @@ describe("Review Session", () => {
     // The glossary is inlined; the ADRs are named by path.
     expect(review).toContain("REVIEW-GLOSSARY-MARKER");
     expect(review).toContain("`docs/adr/`");
+  });
+
+  it("reserves a Spec disagreement for a Spec that is really wrong, and makes smaller doubts Non-critical", async () => {
+    const agent = fakeAgent(repo.dir);
+
+    await runWorkflow({ repoDir: repo.dir, agent, config: configWithGate(["true"]), log });
+
+    const review = agent.calls.find((c) => c.stage === "review-session")!.prompt;
+    // The needs-info threshold: meeting the Issue would break the Spec, or the Spec is impossible or contradicts itself.
+    expect(review).toMatch(/meeting the Issue would break the Spec/i);
+    expect(review).toMatch(/impossible/i);
+    expect(review).toMatch(/contradicts itself/i);
+    // Below it: a redundant step, a wording nit or a reasonably filled-in detail is a Non-critical Finding.
+    expect(review).toMatch(/redundant step/i);
+    expect(review).toMatch(/wording/i);
+    expect(review).toMatch(/missing detail/i);
+    expect(review).toMatch(/not a Spec disagreement[\s\S]*Non-critical Finding/);
   });
 
   it("names each configured Gate command in its prompt and says the Run runs the Gate itself", async () => {

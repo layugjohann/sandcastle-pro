@@ -570,7 +570,7 @@ describe("Detecting merges of Stacked Issues", () => {
       expect(text).toContain(`Issue 01 is done: its Pull Request ${PR_A} is merged.`);
       expect(text).toContain(`Issue 02 is done: its Pull Request ${PR_B} is merged.`);
       expect(text).not.toMatch(/Warning/);
-      expect(output.at(-1)).toBe("Next steps:\n- Nothing to do.\n- Run `land-done` to Land Issues 01, 02, which this Run marked done.");
+      expect(output.at(-1)).toBe("Next steps:\n- Nothing for a Run to do.\n- Run `land-done` to Land Issues 01, 02, which this Run marked done.");
     });
   });
 
@@ -591,7 +591,7 @@ describe("Detecting merges of Stacked Issues", () => {
       "- Merge these Pull Requests from the bottom up, with merge commits:",
       `  1. Issue 01: ${PR_A}`,
       `- Issue 02's Pull Request ${PR_B} was merged into issue/01-first, not main: merge issue/01-first into main, and the next Run marks Issue 02 done.`,
-      "- Once those Pull Requests are merged, the next Run marks their Issues done; then run `land-done` again.",
+      "- Once those Pull Requests are merged, the next Run marks their Issues done; then run `land-done`.",
     ]);
   });
 
@@ -1083,7 +1083,7 @@ describe('Run stacking with "stack": "run"', () => {
       "  1. Issue 03: https://github.com/owner/repo/pull/1",
       "  2. Issue 01: https://github.com/owner/repo/pull/2",
       "  3. Issue 02: https://github.com/owner/repo/pull/3",
-      "- Once those Pull Requests are merged, the next Run marks their Issues done; then run `land-done` again.",
+      "- Once those Pull Requests are merged, the next Run marks their Issues done; then run `land-done`.",
     ]);
   });
 

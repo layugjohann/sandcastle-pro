@@ -78,7 +78,10 @@ Fix every Critical Finding yourself, in this pass, with commits on the current b
 Do not fix Non-critical Findings; report them for the human.
 
 If you believe the Spec itself is wrong, do not change anything because of it.
-Report it as a Spec disagreement instead.`;
+Report it as a Spec disagreement instead. A Spec disagreement stops the Issue until the human answers, so report one
+only when meeting the Issue would break the Spec, or the Spec is impossible or contradicts itself.
+A redundant step, a wording nit, or a missing detail the Implementer reasonably filled in is not a Spec disagreement:
+report it as a Non-critical Finding.`;
 
 const ADR_CHECK = `## ADRs
 

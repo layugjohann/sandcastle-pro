@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { capitalize, headline, titleCase } from "../src/mock-text.js";
+import { capitalize, headline, reverseWords, titleCase } from "../src/mock-text.js";
 
 describe("capitalize", () => {
   it("upper-cases the first character", () => {
@@ -28,5 +28,14 @@ describe("headline", () => {
   });
   it("leaves short text whole", () => {
     expect(headline("hi there")).toBe("Hi There");
+  });
+});
+
+describe("reverseWords", () => {
+  it("reverses the word order", () => {
+    expect(reverseWords("one two three")).toBe("three two one");
+  });
+  it("returns an empty string unchanged", () => {
+    expect(reverseWords("")).toBe("");
   });
 });

@@ -9,3 +9,7 @@ export function titleCase(text: string): string {
 export function headline(text: string): string {
   return titleCase(text).slice(0, 10).trimEnd();
 }
+
+export function reverseWords(text: string): string {
+  return text.split(" ").reverse().join(" ");
+}

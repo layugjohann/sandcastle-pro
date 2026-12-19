@@ -14,9 +14,9 @@ Spec: none. Found in the mock AFK loop test of 2026-12-16 (throwaway repo `afk-l
 - The same thing happened to Issue 03. It went to `needs-info`, the human fixed the Spec and committed the Issue on `main` as `ready-for-agent`, and Run 2's leftover branch was published.
 - **Cause:** before publishing, `commitIssueFile` three-way merges the working copy's Issue file into the branch's copy. As the merge base it uses the file as it is *now* on the base branch (`showFile(repoDir, base, file)`). A leftover branch was cut from an older commit of the base branch. So the comments the human committed after that look as if the branch deleted them, and they are dropped from the branch. Git then sees two different edits to the same lines.
 
-- [ ] Before publishing, the Issue branch has the base branch's current copy of the Issue file as an ancestor, for example by merging the base branch into the Issue branch first, or by committing the merged file in a merge commit. Either way, git's own merge of the Pull Request finds no conflict in the Issue file.
-- [ ] The merged Issue file on the branch keeps the comments from both Runs, in order, and the branch's `Status:` and `Pull Request:` lines.
-- [ ] A fresh branch, the usual case, is unchanged: no extra merge commit when the base branch hasn't moved since the branch was cut.
-- [ ] Changes outside the Issue file never land on the branch this way unless the base branch really moved. If merging the base branch would conflict in code, the Run doesn't merge it: it comments on the Issue and publishes as it does today.
-- [ ] A regression test: an Issue with a leftover branch, whose file was committed on the target branch with an extra comment, gets a Pull Request branch that `git merge-tree` merges into the target branch without conflict.
-- [ ] `npm run check` passes.
+- [x] Before publishing, the Issue branch has the base branch's current copy of the Issue file as an ancestor, for example by merging the base branch into the Issue branch first, or by committing the merged file in a merge commit. Either way, git's own merge of the Pull Request finds no conflict in the Issue file.
+- [x] The merged Issue file on the branch keeps the comments from both Runs, in order, and the branch's `Status:` and `Pull Request:` lines.
+- [x] A fresh branch, the usual case, is unchanged: no extra merge commit when the base branch hasn't moved since the branch was cut.
+- [x] Changes outside the Issue file never land on the branch this way unless the base branch really moved. If merging the base branch would conflict in code, the Run doesn't merge it: it comments on the Issue and publishes as it does today.
+- [x] A regression test: an Issue with a leftover branch, whose file was committed on the target branch with an extra comment, gets a Pull Request branch that `git merge-tree` merges into the target branch without conflict.
+- [x] `npm run check` passes.

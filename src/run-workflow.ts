@@ -844,6 +844,7 @@ async function publishPullRequest(
   let url: string;
   let merged: string;
   try {
+    await mergeBaseIntoBranch(repoDir, issue, base, file, store);
     merged = await commitIssueFile(repoDir, issue, (await showFile(repoDir, base, file)) ?? "", commitMessage);
     ({ url } = await publisher.publish({
       branch: issue.branch,
@@ -877,6 +878,56 @@ async function publishPullRequest(
     }
     return { published: true, url, error: message };
   }
+}
+
+/**
+ * Merges `base` into the Issue's branch when `base` changed the Issue file since the branch was cut from it, as when
+ * the human commits a retried Issue's file on the target branch. Without it, the Issue-file commit `commitIssueFile`
+ * makes would conflict with `base`'s copy in the Pull Request. A conflict in the Issue file alone is resolved with
+ * `mergeIssueFile`: the branch's copy, with `base`'s header lines and the comments `base` added. A conflict anywhere
+ * else, or a merge that fails for another reason, is not merged: the branch is left as it was and the Issue says why.
+ */
+async function mergeBaseIntoBranch(repoDir: string, issue: Issue, base: string, file: string, store: IssueStore): Promise<void> {
+  const { branch } = issue;
+  const baseCopy = await showFile(repoDir, base, file);
+  if (baseCopy === undefined) return;
+  const forkPoint = await git(repoDir, "merge-base", branch, base);
+  if (forkPoint === (await git(repoDir, "rev-parse", base))) return;
+  const forkCopy = await showFile(repoDir, forkPoint, file);
+  if (forkCopy === baseCopy) return;
+
+  const message = `Merge ${base} into ${branch}`;
+  const problem = await withWorktree(repoDir, branch, async (dir): Promise<string | undefined> => {
+    try {
+      await git(dir, "merge", "-q", "--no-ff", "--no-verify", "-m", message, base);
+      return undefined;
+    } catch (error) {
+      const conflicted = (await git(dir, "diff", "--name-only", "--diff-filter=U")).split("\n").filter((f) => f !== "");
+      const branchCopy = await showFile(dir, "HEAD", file);
+      if (conflicted.length === 1 && conflicted[0] === file && branchCopy !== undefined) {
+        try {
+          await writeFile(join(dir, file), mergeIssueFile(branchCopy, baseCopy, forkCopy ?? ""));
+          await git(dir, "add", "--", file);
+          await git(dir, "commit", "-q", "--no-verify", "--no-edit");
+          return undefined;
+        } catch (resolveError) {
+          await git(dir, "merge", "--abort");
+          return `its copy of ${file} could not be merged: ${errorMessage(resolveError)}`;
+        }
+      }
+      if (conflicted.length > 0) {
+        await git(dir, "merge", "--abort");
+        return `merging it conflicts in ${conflicted.map((f) => `\`${f}\``).join(", ")}`;
+      }
+      await git(dir, "merge", "--abort").catch(() => undefined);
+      return `the merge failed: ${errorMessage(error)}`;
+    }
+  });
+  if (problem === undefined) return;
+  await store.comment(
+    issue,
+    `**Did not merge ${base} into ${branch}**: ${base} changed \`${file}\` since the branch was cut, but ${problem}. The Pull Request may conflict in \`${file}\`.`,
+  );
 }
 
 /**

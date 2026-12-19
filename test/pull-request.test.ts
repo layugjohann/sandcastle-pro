@@ -630,6 +630,20 @@ describe("The Issue file on the Pull Request", () => {
       expect(tip).not.toMatch(/^(<<<<<<<|>>>>>>>)/m);
     });
 
+    it("does not resolve a conflict in the Issue file that would revert the human's edit to its text", async () => {
+      const editing = () => fakeAgent(repo.dir, { files: { "feature.txt": "implemented\n", [FILE]: `${repo.read(FILE)}\nIMPLEMENTER NOTE\n` } });
+      await runWorkflow({ repoDir: repo.dir, agent: editing(), publisher: fakePublisher(), config: withPullRequests(["false"]), log });
+      const retried = repo.read(FILE).replace(/^Status: .*$/m, "Status: ready-for-agent").replace(/^# 01: First slice$/m, "# 01: First slice, HUMAN REWORDED");
+      repo.write(FILE, `${retried}\nHUMAN RETRY NOTE\n`);
+      repo.commitAll("Retry Issue 01");
+      const before = git(repo.dir, "rev-parse", "issue/01-first");
+
+      await runWorkflow({ repoDir: repo.dir, agent: editing(), publisher: fakePublisher({ pushFrom: repo.dir }), config, log });
+
+      expect(git(repo.dir, "rev-list", "--merges", `${before}..issue/01-first`)).toBe("");
+      expect(repo.read(FILE)).toContain("**Did not merge main into issue/01-first**");
+    });
+
     it("does not merge the target branch when it conflicts in code, and says so on the Issue", async () => {
       await failThenRetry({ "feature.txt": "changed on main\n" });
       const before = git(repo.dir, "rev-parse", "issue/01-first");

@@ -884,7 +884,8 @@ async function publishPullRequest(
  * Merges `base` into the Issue's branch when `base` changed the Issue file since the branch was cut from it, as when
  * the human commits a retried Issue's file on the target branch. Without it, the Issue-file commit `commitIssueFile`
  * makes would conflict with `base`'s copy in the Pull Request. A conflict in the Issue file alone is resolved with
- * `mergeIssueFile`: the branch's copy, with `base`'s header lines and the comments `base` added. A conflict anywhere
+ * `mergeIssueFile`: the branch's copy, with `base`'s header lines and the comments `base` added, as long as that is all
+ * `base` changed in it (see `onlyHeaderLinesAndComments`). A conflict anywhere
  * else, or a merge that fails for another reason, is not merged: the branch is left as it was and the Issue says why.
  */
 async function mergeBaseIntoBranch(repoDir: string, issue: Issue, base: string, file: string, store: IssueStore): Promise<void> {
@@ -906,6 +907,9 @@ async function mergeBaseIntoBranch(repoDir: string, issue: Issue, base: string, 
       const branchCopy = await showFile(dir, "HEAD", file);
       if (conflicted.length === 1 && conflicted[0] === file && branchCopy !== undefined) {
         try {
+          if (!onlyHeaderLinesAndComments(forkCopy ?? "", baseCopy)) {
+            throw new Error(`${base} edited it beyond its \`Status:\`, \`Pull Request:\` and \`Stacked on:\` lines and its comments`);
+          }
           await writeFile(join(dir, file), mergeIssueFile(branchCopy, baseCopy, forkCopy ?? ""));
           await git(dir, "add", "--", file);
           await git(dir, "commit", "-q", "--no-verify", "--no-edit");
@@ -928,6 +932,23 @@ async function mergeBaseIntoBranch(repoDir: string, issue: Issue, base: string, 
     issue,
     `**Did not merge ${base} into ${branch}**: ${base} changed \`${file}\` since the branch was cut, but ${problem}. The Pull Request may conflict in \`${file}\`.`,
   );
+}
+
+/**
+ * Whether `edited` differs from `original` only in what `mergeIssueFile` carries over: the `Status:`, `Pull Request:`
+ * and `Stacked on:` lines and comments added at the end. Only then does resolving a conflict with `mergeIssueFile`
+ * keep every edit; any other edit, such as the human rewriting the Issue's text, would be reverted by the Pull Request.
+ * Blank lines and trailing spaces are ignored, since `mergeIssueFile` may lay out the comments differently.
+ */
+function onlyHeaderLinesAndComments(original: string, edited: string): boolean {
+  let carried: string;
+  try {
+    carried = mergeIssueFile(original, edited, original);
+  } catch {
+    return false; // `edited` changed `original`'s comments rather than adding to them.
+  }
+  const contentLines = (text: string): string => text.split("\n").map((line) => line.trimEnd()).filter((line) => line !== "").join("\n");
+  return contentLines(carried) === contentLines(edited);
 }
 
 /**

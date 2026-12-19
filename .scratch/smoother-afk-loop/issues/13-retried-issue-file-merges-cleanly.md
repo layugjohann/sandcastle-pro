@@ -1,6 +1,7 @@
 # 13: A retried Issue's Pull Request merges cleanly
 
-Status: in-progress
+Status: awaiting-merge
+Pull Request: https://github.com/layugjohann/sandcastle-pro/pull/50
 Blocked by: None
 
 Spec: none. Found in the mock AFK loop test of 2026-12-16 (throwaway repo `afk-loop-mock`). It happened twice, on Pull Requests 1 and 3.
@@ -32,3 +33,5 @@ Usage: Implementer 28 input, 11,716 output, 44,326 cache creation, 545,111 cache
 **Gate passed**: every command exited 0 (log: `.sandcastle/logs/gate-13-2026-12-19T07-11-22-013Z.log`).
 
 Usage: Body writer 2 input, 1,401 output, 21,088 cache creation, 12,023 cache read.
+
+**Pull Request opened**: https://github.com/layugjohann/sandcastle-pro/pull/50

@@ -1,6 +1,7 @@
 # 16: Next steps wording, and needs-info only for real Spec disagreements
 
-Status: in-progress
+Status: awaiting-merge
+Pull Request: https://github.com/layugjohann/sandcastle-pro/pull/52
 Blocked by: None
 Stacked on: issue/15-pull-request-merged-into-its-base-branch
 
@@ -27,3 +28,7 @@ Usage: Implementer 26 input, 4,900 output, 37,700 cache creation, 511,198 cache 
 **Gate passed**: every command exited 0 (log: `.sandcastle/logs/gate-16-2026-12-19T07-41-43-321Z.log`).
 
 Usage: Body writer 2 input, 1,468 output, 27,165 cache creation, 12,023 cache read.
+
+**Pull Request opened**: https://github.com/layugjohann/sandcastle-pro/pull/52
+
+Stacked on Base Issue 15: this Pull Request targets `issue/15-pull-request-merged-into-its-base-branch`, the branch of https://github.com/layugjohann/sandcastle-pro/pull/51. Merge that Pull Request first.

@@ -576,6 +576,90 @@ describe("The Issue file on the Pull Request", () => {
     });
   });
 
+  describe("when a retried Issue's file was committed on the target branch after its branch was cut", () => {
+    /** Run 1 fails the Gate; the human sets the Issue back to ready-for-agent and commits it, with Run 1's comments, on main. */
+    async function failThenRetry(onMain: Record<string, string> = {}): Promise<void> {
+      await runWorkflow({ repoDir: repo.dir, agent: fakeAgent(repo.dir), publisher: fakePublisher(), config: withPullRequests(["false"]), log });
+      expect(statusOf()).toBe("ready-for-human");
+      repo.write(FILE, `${repo.read(FILE).replace(/^Status: .*$/m, "Status: ready-for-agent")}\nHUMAN RETRY NOTE\n`);
+      for (const [path, content] of Object.entries(onMain)) repo.write(path, content);
+      repo.commitAll("Retry Issue 01");
+      git(repo.dir, "push", "-q", "origin", "main");
+    }
+
+    const mergesCleanly = (ours: string, theirs: string): boolean => {
+      try {
+        git(repo.dir, "merge-tree", "--write-tree", "--name-only", ours, theirs);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    it("merges the target branch into the leftover branch, so the Pull Request merges without conflict", async () => {
+      await failThenRetry();
+      const publisher = fakePublisher({ pushFrom: repo.dir });
+
+      await runWorkflow({ repoDir: repo.dir, agent: fakeAgent(repo.dir), publisher, config, log });
+
+      expect(publisher.published.map((p) => p.branch)).toEqual(["issue/01-first"]);
+      expect(git(repo.dir, "merge-base", "--is-ancestor", "main", "issue/01-first")).toBe("");
+      expect(mergesCleanly("main", "issue/01-first")).toBe(true);
+      const tip = git(repo.dir, "show", `issue/01-first:${FILE}`);
+      expect(tip).toMatch(/\*\*Gate failed\*\*[\s\S]*HUMAN RETRY NOTE[\s\S]*\*\*Gate passed\*\*[\s\S]*\*\*Pull Request opened\*\*/);
+      expect(tip.match(/\*\*Gate failed\*\*/g)).toHaveLength(1);
+      expect(tip.match(/HUMAN RETRY NOTE/g)).toHaveLength(1);
+      expect(tip).toMatch(/^Status: awaiting-merge\nPull Request: https:\/\/github\.com\/owner\/repo\/pull\/1$/m);
+      expect(git(repo.dir, "hash-object", FILE)).toBe(git(repo.dir, "rev-parse", `issue/01-first:${FILE}`));
+    });
+
+    it("resolves a conflict in the Issue file alone, keeping the branch's edits and the comments from both Runs", async () => {
+      const editing = () => fakeAgent(repo.dir, { files: { "feature.txt": "implemented\n", [FILE]: `${repo.read(FILE)}\nIMPLEMENTER NOTE\n` } });
+      await runWorkflow({ repoDir: repo.dir, agent: editing(), publisher: fakePublisher(), config: withPullRequests(["false"]), log });
+      repo.write(FILE, `${repo.read(FILE).replace(/^Status: .*$/m, "Status: ready-for-agent")}\nHUMAN RETRY NOTE\n`);
+      repo.commitAll("Retry Issue 01");
+      expect(mergesCleanly("main", "issue/01-first")).toBe(false);
+
+      await runWorkflow({ repoDir: repo.dir, agent: editing(), publisher: fakePublisher({ pushFrom: repo.dir }), config, log });
+
+      expect(mergesCleanly("main", "issue/01-first")).toBe(true);
+      const tip = git(repo.dir, "show", `issue/01-first:${FILE}`);
+      expect(tip).toMatch(/IMPLEMENTER NOTE[\s\S]*\*\*Gate failed\*\*[\s\S]*HUMAN RETRY NOTE[\s\S]*\*\*Gate passed\*\*[\s\S]*\*\*Pull Request opened\*\*/);
+      expect(tip.match(/\*\*Gate failed\*\*/g)).toHaveLength(1);
+      expect(tip).toMatch(/^Status: awaiting-merge\nPull Request: https:\/\/github\.com\/owner\/repo\/pull\/1$/m);
+      expect(tip).not.toMatch(/^(<<<<<<<|>>>>>>>)/m);
+    });
+
+    it("does not resolve a conflict in the Issue file that would revert the human's edit to its text", async () => {
+      const editing = () => fakeAgent(repo.dir, { files: { "feature.txt": "implemented\n", [FILE]: `${repo.read(FILE)}\nIMPLEMENTER NOTE\n` } });
+      await runWorkflow({ repoDir: repo.dir, agent: editing(), publisher: fakePublisher(), config: withPullRequests(["false"]), log });
+      const retried = repo.read(FILE).replace(/^Status: .*$/m, "Status: ready-for-agent").replace(/^# 01: First slice$/m, "# 01: First slice, HUMAN REWORDED");
+      repo.write(FILE, `${retried}\nHUMAN RETRY NOTE\n`);
+      repo.commitAll("Retry Issue 01");
+      const before = git(repo.dir, "rev-parse", "issue/01-first");
+
+      await runWorkflow({ repoDir: repo.dir, agent: editing(), publisher: fakePublisher({ pushFrom: repo.dir }), config, log });
+
+      expect(git(repo.dir, "rev-list", "--merges", `${before}..issue/01-first`)).toBe("");
+      expect(repo.read(FILE)).toContain("**Did not merge main into issue/01-first**");
+    });
+
+    it("does not merge the target branch when it conflicts in code, and says so on the Issue", async () => {
+      await failThenRetry({ "feature.txt": "changed on main\n" });
+      const before = git(repo.dir, "rev-parse", "issue/01-first");
+      const publisher = fakePublisher({ pushFrom: repo.dir });
+
+      await runWorkflow({ repoDir: repo.dir, agent: fakeAgent(repo.dir), publisher, config, log });
+
+      expect(publisher.published.map((p) => p.branch)).toEqual(["issue/01-first"]);
+      expect(git(repo.dir, "rev-list", "--merges", `${before}..issue/01-first`)).toBe("");
+      expect(repo.read("feature.txt")).toBe("changed on main\n");
+      expect(repo.read(FILE)).toContain("**Did not merge main into issue/01-first**");
+      expect(repo.read(FILE)).toContain("merging it conflicts in `feature.txt`");
+      expect(git(repo.dir, "worktree", "list", "--porcelain").match(/^worktree /gm)).toHaveLength(1);
+    });
+  });
+
   it("leaves no Issue-file commit on the branch when publishing fails", async () => {
     await runWorkflow({ repoDir: repo.dir, agent: fakeAgent(repo.dir), publisher: fakePublisher({ fail: "PUSH-REJECTED-MARKER" }), config, log });
 

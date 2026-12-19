@@ -5,3 +5,7 @@ export function capitalize(word: string): string {
 export function titleCase(text: string): string {
   return text.split(" ").map(capitalize).join(" ");
 }
+
+export function headline(text: string): string {
+  return titleCase(text).slice(0, 10).trimEnd();
+}

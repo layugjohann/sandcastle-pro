@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { capitalize, titleCase } from "../src/mock-text.js";
+import { capitalize, headline, titleCase } from "../src/mock-text.js";
 
 describe("capitalize", () => {
   it("upper-cases the first character", () => {
@@ -19,5 +19,14 @@ describe("titleCase", () => {
   });
   it("returns an empty string unchanged", () => {
     expect(titleCase("")).toBe("");
+  });
+});
+
+describe("headline", () => {
+  it("title-cases and cuts to 10 characters with no trailing space", () => {
+    expect(headline("the quick brown fox")).toBe("The Quick");
+  });
+  it("leaves short text whole", () => {
+    expect(headline("hi there")).toBe("Hi There");
   });
 });

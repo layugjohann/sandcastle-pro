@@ -1,6 +1,6 @@
 # 15: Recover from a Pull Request merged into its Base Issue's branch
 
-Status: awaiting-merge
+Status: done
 Pull Request: https://github.com/layugjohann/sandcastle-pro/pull/51
 Blocked by: None
 Stacked on: issue/13-retried-issue-file-merges-cleanly

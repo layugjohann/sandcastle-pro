@@ -1,6 +1,6 @@
 # 13: A retried Issue's Pull Request merges cleanly
 
-Status: awaiting-merge
+Status: done
 Pull Request: https://github.com/layugjohann/sandcastle-pro/pull/50
 Blocked by: None
 

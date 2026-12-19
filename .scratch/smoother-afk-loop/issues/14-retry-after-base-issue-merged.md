@@ -1,6 +1,6 @@
 # 14: A Stacked Issue can be retried after its Base Issue is merged
 
-Status: awaiting-merge
+Status: done
 Pull Request: https://github.com/layugjohann/sandcastle-pro/pull/53
 Blocked by: None
 Stacked on: issue/16-next-steps-wording-and-needs-info-threshold

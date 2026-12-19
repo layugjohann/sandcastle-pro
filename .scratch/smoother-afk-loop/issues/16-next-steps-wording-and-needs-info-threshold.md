@@ -1,6 +1,6 @@
 # 16: Next steps wording, and needs-info only for real Spec disagreements
 
-Status: awaiting-merge
+Status: done
 Pull Request: https://github.com/layugjohann/sandcastle-pro/pull/52
 Blocked by: None
 Stacked on: issue/15-pull-request-merged-into-its-base-branch

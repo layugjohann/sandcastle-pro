@@ -183,7 +183,7 @@ async function runIssues(issues: IssueResult[], count: number, context: IssueCon
   while (issues.length < count) {
     const issue = await store.next();
     if (!issue) {
-      const progress = issues.length === 0 ? "Nothing to do." : `Processed ${issues.length} of ${count}.`;
+      const progress = issues.length === 0 ? "Nothing for a Run to do." : `Processed ${issues.length} of ${count}.`;
       log([`No Issue is ready for an agent. ${progress}`, ...blockedLines(await store.blocked())].join("\n"));
       break;
     }

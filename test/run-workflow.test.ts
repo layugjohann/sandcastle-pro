@@ -421,6 +421,8 @@ describe("Next steps at the end of a Run", () => {
       "- Nothing for a Run to do.",
       "- Run `land-done` to Land Issues 01, 02, which this Run marked done.",
     ]);
+    // Landing is left for the human, so no line of the Run may say there is nothing to do.
+    expect(output.join("\n")).not.toContain("Nothing to do");
   });
 
   it("prints only Nothing to do when nothing was caught up", async () => {

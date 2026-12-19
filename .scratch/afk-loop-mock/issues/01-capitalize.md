@@ -1,6 +1,7 @@
 # 01: Add capitalize
 
-Status: in-progress
+Status: awaiting-merge
+Pull Request: https://github.com/layugjohann/sandcastle-pro/pull/54
 
 Spec: `.scratch/afk-loop-mock/spec.md` (user story 1)
 
@@ -20,3 +21,5 @@ Usage: Implementer 8 input, 754 output, 10,736 cache creation, 77,841 cache read
 **Gate passed**: every command exited 0 (log: `.sandcastle/logs/gate-01-2026-12-19T10-24-47-983Z.log`).
 
 Usage: Body writer 2 input, 537 output, 15,407 cache creation, 12,023 cache read.
+
+**Pull Request opened**: https://github.com/layugjohann/sandcastle-pro/pull/54

@@ -1,7 +1,8 @@
 # 15: Recover from a Pull Request merged into its Base Issue's branch
 
-Status: ready-for-agent
+Status: in-progress
 Blocked by: None
+Stacked on: issue/13-retried-issue-file-merges-cleanly
 
 Spec: none. Found in the mock AFK loop test of 2026-12-16 (throwaway repo `afk-loop-mock`).
 
@@ -21,3 +22,17 @@ Spec: none. Found in the mock AFK loop test of 2026-12-16 (throwaway repo `afk-l
 - [x] A Run that finds unmerged (conflicted) files in the working copy stops before catch-up, names the files, and says how to resolve them.
 - [x] Regression tests with the fake publisher: a Stacked Issue merged into its Base Issue's branch, after the Base Issue is merged into the target branch, is marked `done`; a failed catch-up pull shows up in the Next steps.
 - [x] `npm run check` passes.
+
+## Comments
+
+Usage: Implementer 44 input, 22,968 output, 83,699 cache creation, 1,461,148 cache read; Review Session 14 input, 6,830 output, 38,858 cache creation, 288,281 cache read.
+
+**Review Session: Non-critical Findings**
+
+- Catch-up now fetches origin's target branch twice (reachedTarget, then pullMergedIssueFiles). One shared fetch would do.
+- whyPullFailed nests a stderr-parsing helper (`files`) and matches git's English messages. Pulling the parser out as a named function would read better. Unrecognised messages fall back to a generic line, so behaviour is safe.
+- `firstLine` has no doc comment, unlike the helpers around it.
+
+**Gate passed**: every command exited 0 (log: `.sandcastle/logs/gate-15-2026-12-19T07-33-10-389Z.log`).
+
+Usage: Body writer 2 input, 1,238 output, 32,169 cache creation, 12,023 cache read.

@@ -1475,6 +1475,64 @@ describe('Run stacking with "stack": "run"', () => {
     expect(publisher.published.at(-1)).toMatchObject({ branch: "issue/04-fourth", base: "issue/03-third" });
   });
 
+  it("starts an Issue set back to ready-for-agent from the target branch once its Base Issue's Pull Request is merged", async () => {
+    write("01-first", "ready-for-agent");
+    write("02-second", "ready-for-agent");
+    commitAndPush();
+    const failSecond = runConfig(['test "$(git branch --show-current)" != issue/02-second']);
+    await runWorkflow({ repoDir: repo.dir, agent: markerAgent(), publisher: fakePublisher({ pushFrom: repo.dir, states: ALL_OPEN }), config: failSecond, count: 2, log });
+    expect(statusOf("02-second")).toBe("ready-for-human");
+    expect(headerOf("02-second")).toMatch(/^Stacked on: issue\/01-first$/m);
+    setStatus("02-second", "ready-for-agent");
+    git(repo.dir, "push", "-q", "origin", "main");
+    // 01's Pull Request is merged and GitHub deletes its branch, as in the mock AFK loop test.
+    mergeOnOrigin(origin, "main", "issue/01-first");
+    git(repo.dir, "push", "-q", "origin", "--delete", "issue/01-first");
+    git(repo.dir, "branch", "-D", "issue/01-first");
+    output = [];
+    const publisher = fakePublisher({ pushFrom: repo.dir, states: { "https://github.com/owner/repo/pull/1": "MERGED" } });
+
+    const result = await runWorkflow({ repoDir: repo.dir, agent: markerAgent(), publisher, config: runConfig(), count: 1, log });
+
+    expect(statusOf("01-first")).toBe("done");
+    expect(result.issues.map((r) => [r.issue.id, r.outcome])).toEqual([["02", "awaiting-merge"]]);
+    expect(headerOf("02-second")).not.toContain("Stacked on:");
+    expect(publisher.published.map((p) => [p.branch, p.base])).toEqual([["issue/02-second", "main"]]);
+    expect(git(repo.dir, "show", `issue/02-second:${path("02-second")}`).split(/^## Comments$/m)[0]).not.toContain("Stacked on:");
+    const comments = repo.read(path("02-second")).split(/^## Comments$/m)[1]!;
+    expect(comments).toContain("**Base Issue merged**: this Issue was stacked on Issue 01's branch `issue/01-first`");
+    expect(comments).not.toContain("no longer the top");
+    const printed = output.join("\n");
+    expect(printed).toContain("Issue 02 was stacked on issue/01-first, which is merged into main");
+    expect(printed).not.toContain("Usage: .");
+  });
+
+  it("names the way out in the Next steps, and prints no usage, for an Issue whose unmerged Base Issue is no longer the top", async () => {
+    write("01-first", "ready-for-agent");
+    write("02-second", "ready-for-agent");
+    write("03-third", "ready-for-agent");
+    commitAndPush();
+    const failSecond = runConfig(['test "$(git branch --show-current)" != issue/02-second']);
+    const publisher = fakePublisher({ pushFrom: repo.dir, states: ALL_OPEN });
+    await runWorkflow({ repoDir: repo.dir, agent: markerAgent(), publisher, config: failSecond, count: 2, log });
+    await runWorkflow({ repoDir: repo.dir, agent: markerAgent(), publisher, config: runConfig(), count: 1, log });
+    expect(statusOf("03-third")).toBe("awaiting-merge");
+    setStatus("02-second", "ready-for-agent");
+    output = [];
+
+    const result = await runWorkflow({ repoDir: repo.dir, agent: markerAgent(), publisher, config: runConfig(), count: 1, log });
+
+    expect(result.issues.map((r) => [r.issue.id, r.outcome])).toEqual([["02", "base-moved"]]);
+    expect(statusOf("02-second")).toBe("ready-for-human");
+    expect(headerOf("02-second")).toMatch(/^Stacked on: issue\/01-first$/m);
+    const printed = output.join("\n");
+    expect(printed).toContain("Issue 02: No usage.");
+    expect(printed).not.toContain("Usage: .");
+    expect(printed).toContain(
+      "- Issue 02 is ready-for-human: rebase `issue/02-second` onto `issue/03-third` and change the `Stacked on:` line to `issue/03-third`, or delete `issue/02-second` and remove the `Stacked on:` line; then set `ready-for-agent`.",
+    );
+  });
+
   it("starts an Issue set back to ready-for-agent on its recorded Base Issue when that is still the top", async () => {
     write("01-first", "ready-for-agent");
     write("02-second", "ready-for-agent");

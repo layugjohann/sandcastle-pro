@@ -4,7 +4,7 @@ import { parseArgs } from "node:util";
 import { resolveAuth } from "./auth.js";
 import { loadConfig, SANDBOXES, type SandboxChoice } from "./config.js";
 import { initProject } from "./init.js";
-import { runWorkflow } from "./run-workflow.js";
+import { runWorkflow, type IssueResult } from "./run-workflow.js";
 import { createSandcastleAgent } from "./sandcastle-agent.js";
 import { withTerminalPrompt } from "./terminal-prompt.js";
 
@@ -26,6 +26,12 @@ const USAGE = `Usage: npx sandcastle-pro init [--gate CMD ...] [--sandbox native
          --count N   process up to N Issues, one after another (default 1)
          At the usage limit the Issue is paused and the Run stops; the next run resumes it first.`;
 
+/**
+ * The outcomes that make `run` exit 1, as the README lists them. An Issue sent back because its Base Issue is no longer
+ * the top of the Stack is not one: nothing failed, the Stack moved on.
+ */
+const FAILED = new Set<IssueResult["outcome"]>(["gate-failed", "critical-unfixed", "review-failed", "base-missing"]);
+
 async function main(argv: string[]): Promise<number> {
   const [command, ...rest] = argv;
   if (command === "init") return init(rest);
@@ -46,7 +52,7 @@ async function main(argv: string[]): Promise<number> {
   const auth = resolveAuth(repoDir);
   const agent = createSandcastleAgent({ repoDir, sandbox: config.sandbox, auth });
   const result = await runWorkflow({ repoDir, agent, config, count });
-  return result.issues.some((r) => r.outcome === "gate-failed" || r.outcome === "critical-unfixed" || r.outcome === "review-failed" || r.outcome === "base-missing" || r.outcome === "base-moved") ? 1 : 0;
+  return result.issues.some((r) => FAILED.has(r.outcome)) ? 1 : 0;
 }
 
 async function init(args: string[]): Promise<number> {

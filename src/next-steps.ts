@@ -5,6 +5,8 @@ import type { Issue, Status } from "./issue-store.js";
 export interface StoppedIssue {
   issue: Issue;
   status: Extract<Status, "ready-for-human" | "paused" | "needs-info">;
+  /** What the human should do, when the Run knows better than the generic advice for `status`. */
+  nextStep?: string;
 }
 
 export interface NextStepsInput {
@@ -70,8 +72,8 @@ export function formatNextSteps(input: NextStepsInput): string {
       `- Issue ${issue.id}'s Pull Request ${issue.pullRequest ?? `\`${issue.branch}\``} was merged into ${into}, not ${targetBranch}: merge ${into} into ${targetBranch}, and the next Run marks Issue ${issue.id} done.`,
     );
   }
-  for (const { issue, status } of stopped) {
-    lines.push(`- Issue ${issue.id} is ${status}: ${WHAT_TO_DO[status]}.`);
+  for (const { issue, status, nextStep } of stopped) {
+    lines.push(`- Issue ${issue.id} is ${status}: ${nextStep ?? WHAT_TO_DO[status]}.`);
   }
   if (toMerge.length > 0) {
     const merged = pullRequest ? "those Pull Requests" : "those branches";

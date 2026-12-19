@@ -1,6 +1,7 @@
 # 03: Add headline
 
-Status: in-progress
+Status: awaiting-merge
+Pull Request: https://github.com/layugjohann/sandcastle-pro/pull/57
 Blocked by: 01, 02
 
 Spec: `.scratch/afk-loop-mock/spec.md` (user story 3)
@@ -27,3 +28,5 @@ Usage: Review Session 2 input, 738 output, 11,032 cache creation, 12,023 cache r
 **Gate passed**: every command exited 0 (log: `.sandcastle/logs/gate-03-2026-12-19T10-40-10-004Z.log`).
 
 Usage: Body writer 2 input, 784 output, 15,582 cache creation, 12,023 cache read.
+
+**Pull Request opened**: https://github.com/layugjohann/sandcastle-pro/pull/57

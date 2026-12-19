@@ -1,6 +1,6 @@
 # 17: A reused branch catches up with its base before the Review Session and the Gate
 
-Status: ready-for-agent
+Status: in-progress
 Blocked by: None
 
 Spec: none. Found in the mock AFK loop test of 2026-12-19 (throwaway branch `mock/afk-loop-test` in this repo, since deleted).
@@ -30,3 +30,15 @@ Spec: none. Found in the mock AFK loop test of 2026-12-19 (throwaway branch `moc
 ## Comments
 
 **Implementer note**: The new `catchUpWithBase` in `src/run-workflow.ts` runs when the Implementer is skipped and the branch is behind its base. It shares `tryMergeBase` with the merge done before publishing. If the Issue file alone conflicts and can't be resolved, the Run comments "Did not merge" and goes on, as it does today. Any other conflict, or a failed merge, gives the new `base-conflict` outcome: `ready-for-human`, a comment naming the files, and a Next steps line. Like `base-missing`, it makes `run` exit 1, and the README says so. When this merge has been tried, the publish step doesn't try it again, so its comment isn't repeated. The existing test "does not merge the target branch when it conflicts in code" now expects `ready-for-human` and no Pull Request, instead of a published Pull Request.
+
+Usage: Implementer 42 input, 17,146 output, 89,002 cache creation, 1,536,761 cache read; Review Session 6 input, 3,134 output, 30,245 cache creation, 86,406 cache read.
+
+**Review Session: Non-critical Findings**
+
+- In catchUpWithBase, when the merge fails for a reason other than a conflict (so `conflicts` is empty), the Next steps line and the comment still say to 'resolve the conflicts', which is misleading when there aren't any.
+- tryMergeBase works out baseCopy and the fork point again, even though mergeBaseIntoBranch has just computed them, so the same git calls run twice. Passing those values in would remove the duplicate logic.
+- The `baseMerged: done !== undefined` flag passed to publishPullRequest depends on an unstated link: `done` being set means catchUpWithBase ran. Passing catchUpWithBase's own outcome would make that link explicit.
+
+**Gate passed**: every command exited 0 (log: `.sandcastle/logs/gate-17-2026-12-19T11-01-08-650Z.log`).
+
+Usage: Body writer 2 input, 1,491 output, 27,716 cache creation, 12,023 cache read.

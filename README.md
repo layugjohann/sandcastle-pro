@@ -46,7 +46,7 @@ Then loop:
 1. **Run** `sandcastle-pro run --count 3`. It first catches up: it marks the Issues you merged since the last Run `done`. Then it builds up to three Issues, each stacked on the one before it, and opens a Pull Request for each.
 2. **Land:** `land-done` commits and pushes those `done` Issue files. Land comes right after a Run, because a Run's catch-up step is what marks merged Issues `done`. Running `land-done` straight after merging finds nothing: nothing is `done` until the next Run.
    - **Don't commit `awaiting-merge` files after you merge.** The merged branch already brings that change to the target branch. Committing it again makes your local branch diverge from GitHub's, and the next Run's `git pull --ff-only` fails. Leave them alone, and the next Run catches them up.
-   - **To Land the last batch**, after merging it, run `sandcastle-pro run` once more. With no ready Issues left, it catches up and prints "Nothing to do." Then run `land-done`.
+   - **To Land the last batch**, after merging it, run `sandcastle-pro run` once more. With no ready Issues left, it catches up and prints "Nothing for a Run to do." followed by the `land-done` reminder. Then run `land-done`.
 3. **Merge:** review the new Pull Requests and merge them **bottom-up**, starting with the one that targets the target branch, so GitHub retargets each next Pull Request to the target branch. Use **merge commits**, because a squash merge rewrites the commits the next Pull Request in the Stack is built on, so it shows them again and conflicts. See [Stacking](#stacking).
 
 Then back to 1, or to writing Issues when you're out of them.

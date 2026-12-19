@@ -1,6 +1,6 @@
 # 20: The detected Gate installs dependencies first
 
-Status: awaiting-merge
+Status: done
 Pull Request: https://github.com/layugjohann/sandcastle-pro/pull/35
 Blocked by: None
 

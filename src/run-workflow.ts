@@ -311,7 +311,7 @@ async function markMergedIssuesDone(context: IssueContext): Promise<CaughtUp> {
     (config.pullRequest ? merged.pull : merged.ready).push(issue);
   }
   const alreadyMerged: CaughtUp["alreadyMerged"] = [];
-  const reached = await reachedTarget(elsewhere, context);
+  const { reached, failure: fetchFailure } = await reachedTarget(elsewhere, context);
   for (const { issue, status } of elsewhere) {
     if (reached.has(issue)) {
       // Its work came to the target branch with the branch it was merged into, its Issue file with it.
@@ -319,7 +319,7 @@ async function markMergedIssuesDone(context: IssueContext): Promise<CaughtUp> {
       continue;
     }
     log(
-      `Warning: Issue ${issue.id}'s Pull Request ${issue.pullRequest} was merged into ${status.base}, not the target branch ${targetBranch}, so it stays awaiting-merge. Merge its Base Issue's Pull Request first, so GitHub retargets the next Pull Request to ${targetBranch}.`,
+      `Warning: Issue ${issue.id}'s Pull Request ${issue.pullRequest} was merged into ${status.base}, not the target branch ${targetBranch}, so it stays awaiting-merge until ${status.base} is merged into ${targetBranch} too.`,
     );
     unstackable.set(issue.branch, { issue, reason: `its Pull Request ${issue.pullRequest} is already merged into ${status.base}` });
     alreadyMerged.push({ issue, into: status.base });
@@ -330,7 +330,8 @@ async function markMergedIssuesDone(context: IssueContext): Promise<CaughtUp> {
   const onTarget = new Set([...merged.pull, ...merged.ready].map((i) => i.path));
   // Plan the cascade from the states as read, before anything is moved.
   const stranded = await strandedByClosedIssues(closed, context, onTarget);
-  const { pulled: caughtUp, failure } = await pullMergedIssueFiles(merged.pull, context);
+  const { pulled: caughtUp, failure: pullFailure } = await pullMergedIssueFiles(merged.pull, context);
+  const failure = pullFailure ?? fetchFailure;
   for (const issue of merged.pull) {
     if (!caughtUp.includes(issue)) {
       unstackable.set(issue.branch, { issue, reason: `its Pull Request ${issue.pullRequest} is already merged into ${targetBranch}, though the Run could not catch up` });
@@ -357,18 +358,25 @@ async function markMergedIssuesDone(context: IssueContext): Promise<CaughtUp> {
 /**
  * Which of `elsewhere`, Issues whose Pull Request was merged into another branch, have that work in the target branch
  * on `origin`: the Pull Request's merge commit, its head commit, or the Issue's local branch tip is an ancestor of it.
- * None, when `origin` can't be fetched.
+ * None, with the reason as `failure`, when `origin` can't be fetched.
  */
-async function reachedTarget(elsewhere: readonly { issue: Issue; status: PullRequestStatus }[], context: IssueContext): Promise<Set<Issue>> {
-  const { repoDir, targetBranch } = context;
+async function reachedTarget(
+  elsewhere: readonly { issue: Issue; status: PullRequestStatus }[],
+  context: IssueContext,
+): Promise<{ reached: Set<Issue>; failure?: string }> {
+  const { repoDir, targetBranch, log } = context;
   const reached = new Set<Issue>();
-  if (elsewhere.length === 0) return reached;
+  if (elsewhere.length === 0) return { reached };
   let remoteTip: string;
   try {
     await git(repoDir, "fetch", "-q", "origin", targetBranch);
     remoteTip = await git(repoDir, "rev-parse", "FETCH_HEAD");
-  } catch {
-    return reached;
+  } catch (error) {
+    log(`Warning: could not tell whether Pull Requests merged into other branches reached ${targetBranch}: \`git fetch origin ${targetBranch}\` failed: ${gitErrorMessage(error)}`);
+    return {
+      reached,
+      failure: `Catch-up couldn't fetch ${targetBranch}: \`git fetch origin ${targetBranch}\` failed (${firstLine(gitErrorMessage(error))}): fix access to origin, then run again.`,
+    };
   }
   for (const { issue, status } of elsewhere) {
     const candidates = [status.mergeCommit, status.head, `refs/heads/${issue.branch}`].filter((c): c is string => c !== undefined);
@@ -379,7 +387,7 @@ async function reachedTarget(elsewhere: readonly { issue: Issue; status: PullReq
       }
     }
   }
-  return reached;
+  return { reached };
 }
 
 /** Whether `commit` is in `of`'s history. False when `commit` is unknown here. */
@@ -514,6 +522,7 @@ async function pullMergedIssueFiles(issues: readonly Issue[], context: IssueCont
   }
   const discarded: DiscardedEdit[] = [];
   const pulled: Issue[] = [];
+  let discardFailure: string | undefined;
   for (const issue of issues) {
     const file = relative(repoDir, issue.path);
     // Its own file and its Base Issues' files, each only when it has a local edit and the pull changes it. A file an
@@ -541,12 +550,13 @@ async function pullMergedIssueFiles(issues: readonly Issue[], context: IssueCont
     } catch (error) {
       for (const edit of edits) await restoreEdit(repoDir, edit);
       warn(issue, discarding, `could not discard its local edit: ${errorMessage(error)}`);
+      discardFailure ??= `Catch-up couldn't discard the local edit to ${discarding} (${firstLine(errorMessage(error))}): run \`git checkout HEAD -- ${discarding}\` to drop it, then run again.`;
       continue;
     }
     discarded.push(...edits);
     pulled.push(issue);
   }
-  if (pulled.length === 0) return { pulled: [] };
+  if (pulled.length === 0) return { pulled: [], failure: discardFailure };
   try {
     await git(repoDir, "pull", "-q", "--ff-only", "origin", targetBranch);
   } catch (error) {
@@ -562,7 +572,7 @@ async function pullMergedIssueFiles(issues: readonly Issue[], context: IssueCont
       log(`Note: the local edit to ${edit.file} differed from the file the merge brought in, which replaced it.`);
     }
   }
-  return { pulled };
+  return { pulled, failure: discardFailure };
 }
 
 /** Why `git pull --ff-only origin <targetBranch>` failed, from its stderr, and the command that fixes it. */

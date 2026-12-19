@@ -534,7 +534,7 @@ describe("Detecting merges of Stacked Issues", () => {
     expect(statusOf(A)).toBe("awaiting-merge");
     expect(statusOf(B)).toBe("awaiting-merge");
     expect(output.join("\n")).toContain(
-      `Warning: Issue 02's Pull Request ${PR_B} was merged into issue/01-first, not the target branch main, so it stays awaiting-merge. Merge its Base Issue's Pull Request first`,
+      `Warning: Issue 02's Pull Request ${PR_B} was merged into issue/01-first, not the target branch main, so it stays awaiting-merge until issue/01-first is merged into main too.`,
     );
   });
 

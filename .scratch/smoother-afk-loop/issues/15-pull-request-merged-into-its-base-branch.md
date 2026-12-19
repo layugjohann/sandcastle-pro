@@ -15,9 +15,9 @@ Spec: none. Found in the mock AFK loop test of 2026-12-16 (throwaway repo `afk-l
 - `git pull --ff-only --autostash` left a conflicted Issue file. The next Run still went ahead with an unmerged file in the working copy, failed its pull again, and printed the same Next steps.
 - In every later Run, Issue 02 stayed `awaiting-merge` with Pull Request 2 listed to merge. The only way out was to set `done` by hand.
 
-- [ ] During catch-up, an Issue whose Pull Request was merged into another branch is marked `done` once that Pull Request's merge commit (or its branch tip) is an ancestor of the target branch on the remote. It's reported like any other caught-up Issue.
-- [ ] Catch-up refreshes the working-copy files of those Issues too, before it pulls, so their uncommitted files don't block the pull.
-- [ ] When catch-up's pull still fails, the Next steps start with that: one line naming the reason and the command to fix it, for example "the working copy has local changes to …: run `git stash`, run again, then `git stash pop`". Pull Requests that are already merged are never listed under "Merge these Pull Requests".
-- [ ] A Run that finds unmerged (conflicted) files in the working copy stops before catch-up, names the files, and says how to resolve them.
-- [ ] Regression tests with the fake publisher: a Stacked Issue merged into its Base Issue's branch, after the Base Issue is merged into the target branch, is marked `done`; a failed catch-up pull shows up in the Next steps.
-- [ ] `npm run check` passes.
+- [x] During catch-up, an Issue whose Pull Request was merged into another branch is marked `done` once that Pull Request's merge commit (or its branch tip) is an ancestor of the target branch on the remote. It's reported like any other caught-up Issue.
+- [x] Catch-up refreshes the working-copy files of those Issues too, before it pulls, so their uncommitted files don't block the pull.
+- [x] When catch-up's pull still fails, the Next steps start with that: one line naming the reason and the command to fix it, for example "the working copy has local changes to …: run `git stash`, run again, then `git stash pop`". Pull Requests that are already merged are never listed under "Merge these Pull Requests".
+- [x] A Run that finds unmerged (conflicted) files in the working copy stops before catch-up, names the files, and says how to resolve them.
+- [x] Regression tests with the fake publisher: a Stacked Issue merged into its Base Issue's branch, after the Base Issue is merged into the target branch, is marked `done`; a failed catch-up pull shows up in the Next steps.
+- [x] `npm run check` passes.

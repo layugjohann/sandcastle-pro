@@ -110,7 +110,7 @@ Any failed check comes first in the list, with its fix.
 
 A Run:
 
-1. **Catches up.** If any Pull Requests were merged into the target branch, it pulls the target branch and marks their Issues `done`. GitHub's merged state decides this, even when the Issue's branch was deleted or its Issue file was edited. The merged Issue file replaces local edits to it, and no other file is touched. A Run never stacks a new Issue on an Issue whose Pull Request is merged, or whose state it can't read. It warns instead.
+1. **Catches up.** If any Pull Requests were merged into the target branch, it pulls the target branch and marks their Issues `done`. GitHub's merged state decides this, even when the Issue's branch was deleted or its Issue file was edited. The merged Issue file replaces local edits to it, and no other file is touched. A Pull Request merged into another branch, such as its Base Issue's branch, counts once its merge commit or head commit is in the target branch on `origin`. A Run never stacks a new Issue on an Issue whose Pull Request is merged, or whose state it can't read. It warns instead. If the pull fails, the Next steps start with why and the command that fixes it. A Run that finds unmerged (conflicted) files in the working copy stops before catching up, and names them.
 2. **Picks Issues.** It resumes a `paused` Issue first, then picks the lowest-numbered `ready-for-agent` Issue whose blockers are done.
 3. **Builds each Issue** on branch `issue/NN-slug`: Implementer, Review Session, then the Gate. The Implementer stops as soon as it prints the completion signal. If a newly started Issue's branch already has commits, for example because the Issue was set back to `ready-for-agent`, the Run skips the Implementer and goes straight to the Review Session and the Gate.
 4. **Finishes each Issue.** If the Gate passes, the Issue becomes `awaiting-merge`, and with `pullRequest` on, the branch is pushed and a Pull Request opened. If the Gate fails or a Critical Finding stays unfixed, the Issue becomes `ready-for-human` and the Run stops. If the Review Session ends without a valid block of Findings, the Gate doesn't run: the Issue becomes `ready-for-human` and the Run goes on to the next Issue. At the usage limit, the Issue becomes `paused` and the Run stops.
@@ -195,7 +195,7 @@ Set up the repository before turning it on (`init` offers the first and last of 
 
 Then, when you merge:
 
-- **Merge the Stack from the bottom up**, starting with the Pull Request that targets the target branch. GitHub then retargets each next Pull Request to the target branch without a conflict. A Stacked Issue merged into its Base Issue's branch instead stays `awaiting-merge`, and the Run warns about it.
+- **Merge the Stack from the bottom up**, starting with the Pull Request that targets the target branch. GitHub then retargets each next Pull Request to the target branch without a conflict. A Stacked Issue merged into its Base Issue's branch instead stays `awaiting-merge`, and the Run warns about it, until that branch is merged into the target branch too.
 - **Change only the top Pull Request.** Pushing to a Pull Request lower in the Stack leaves the Issues above it built on the old version, which brings back the conflicts stacking prevents. To fix a lower one, merge it as it is and put the fix in a follow-up Issue, which the next Run stacks on the top.
 - **Closing a Pull Request without merging** makes its Issue `wontfix` and sends every Issue above it in the Stack to `ready-for-human`.
 

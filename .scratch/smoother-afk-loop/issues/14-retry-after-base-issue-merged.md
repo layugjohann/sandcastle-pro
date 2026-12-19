@@ -1,6 +1,7 @@
 # 14: A Stacked Issue can be retried after its Base Issue is merged
 
-Status: in-progress
+Status: awaiting-merge
+Pull Request: https://github.com/layugjohann/sandcastle-pro/pull/53
 Blocked by: None
 Stacked on: issue/16-next-steps-wording-and-needs-info-threshold
 
@@ -72,3 +73,7 @@ Usage: Review Session 10 input, 3,669 output, 31,201 cache creation, 170,315 cac
 **Gate passed**: every command exited 0 (log: `.sandcastle/logs/gate-14-2026-12-19T10-10-49-808Z.log`).
 
 Usage: Body writer 2 input, 1,557 output, 29,920 cache creation, 12,023 cache read.
+
+**Pull Request opened**: https://github.com/layugjohann/sandcastle-pro/pull/53
+
+Stacked on Base Issue 16: this Pull Request targets `issue/16-next-steps-wording-and-needs-info-threshold`, the branch of https://github.com/layugjohann/sandcastle-pro/pull/52. Merge that Pull Request first.

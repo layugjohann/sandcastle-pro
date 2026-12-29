@@ -1,6 +1,7 @@
 # 01: Run only one Spec's Issues
 
-Status: in-progress
+Status: awaiting-merge
+Pull Request: https://github.com/layugjohann/sandcastle-pro/pull/59
 Blocked by: None
 
 Spec: `.scratch/unattended-specs/spec.md` (stories 1–4)
@@ -32,3 +33,5 @@ Usage: Implementer 40 input, 16,969 output, 100,224 cache creation, 1,589,410 ca
 **Gate passed**: every command exited 0 (log: `.sandcastle/logs/gate-01-2026-12-29T05-33-08-382Z.log`).
 
 Usage: Body writer 2 input, 1,359 output, 31,764 cache creation, 12,023 cache read.
+
+**Pull Request opened**: https://github.com/layugjohann/sandcastle-pro/pull/59

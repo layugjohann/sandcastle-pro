@@ -105,6 +105,7 @@ describe("A Run with --reimplement", () => {
     expect(statusOf()).toBe("ready-for-human");
     expect(git(repo.dir, "rev-parse", BRANCH)).toBe(branchTip);
     expect(repo.read(FILE)).toContain("did not run the Implementer, the Review Session or the Gate");
+    expect(repo.read(FILE)).not.toContain("Implementer ran again");
   });
 
   it("goes on to the Review Session and the Gate when the Implementer adds no commits", async () => {

@@ -825,10 +825,11 @@ async function runIssue(picked: Issue, options: IssueContext): Promise<IssueResu
   const again = done !== undefined && options.reimplement === true && options.issue !== undefined && picked.status === "ready-for-agent";
   if (done && again) {
     const note = `${branch} already has ${done} ahead of ${base}, and the Run was started with --reimplement, so the Implementer runs again on top of them, before the Review Session and the Gate.`;
-    await store.comment(issue, `**Implementer ran again**: ${note}`);
-    log(`Issue ${issue.id}: ${note}`);
+    // Caught up first, so that a conflict never leaves a comment saying the Implementer ran.
     const conflicted = await catchUpWithBase(issue, base, usage, options, { beforeImplementer: true });
     if (conflicted) return conflicted;
+    await store.comment(issue, `**Implementer ran again**: ${note}`);
+    log(`Issue ${issue.id}: ${note}`);
   } else if (done) {
     const note = `${branch} already has ${done} ahead of ${base}, so the Run skips the Implementer and goes straight to the Review Session and the Gate.`;
     await store.comment(issue, `**Implementer skipped**: ${note}`);

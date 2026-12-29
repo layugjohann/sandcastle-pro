@@ -36,8 +36,8 @@ function setStatus(n: string, status: string): void {
   writeFile(repo, path(n), issueFile({ title: `${n}: Issue ${n}`, status }));
 }
 
-function landDone(): { status: number | null; stdout: string; stderr: string } {
-  const result = spawnSync("sh", [script], { cwd: repo, encoding: "utf8" });
+function landDone(...args: string[]): { status: number | null; stdout: string; stderr: string } {
+  const result = spawnSync("sh", [script, ...args], { cwd: repo, encoding: "utf8" });
   return { status: result.status, stdout: result.stdout, stderr: result.stderr };
 }
 
@@ -148,5 +148,114 @@ describe("land-done", () => {
     expect(git(repo, "log", "-1", "--format=%s")).toBe("Mark Issue 01 as done");
     expect(git(repo, "rev-parse", "HEAD^")).toBe(before);
     expect(git(origin, "rev-parse", "main")).toBe(remote);
+  });
+});
+
+describe("land-done --branch", () => {
+  const SPEC = "spec/v1";
+
+  /** Pushes `spec/v1` to origin from another clone, so that it exists there and moves on independently. */
+  function pushSpecBranchFromOther(change?: string): string {
+    const other = join(root, "other");
+    git(root, "clone", "-q", origin, other);
+    configure(other);
+    git(other, "checkout", "-q", "-b", SPEC);
+    if (change) {
+      writeFile(other, change, "change\n");
+      git(other, "add", "-A");
+      git(other, "commit", "-q", "-m", "Merge pull request");
+    }
+    git(other, "push", "-q", "origin", SPEC);
+    return git(origin, "rev-parse", SPEC);
+  }
+
+  it("commits the done Issues and pushes them to the named branch, which has no upstream", () => {
+    git(repo, "checkout", "-q", "-b", SPEC);
+    setStatus("01", "done");
+    setStatus("02", "done");
+    setStatus("07", "awaiting-merge");
+    const main = git(origin, "rev-parse", "main");
+
+    const result = landDone("--branch", SPEC);
+
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain(`land-done: pushed to '${SPEC}'.`);
+    expect(git(origin, "log", "-1", "--format=%s", SPEC)).toBe("Mark Issues 01, 02 as done");
+    expect(git(origin, "show", "--name-only", "--format=", SPEC).split("\n").sort()).toEqual(["01", "02"].map(path));
+    expect(git(origin, "rev-parse", "main")).toBe(main);
+    expect(changedFiles()).toEqual([path("07")]);
+  });
+
+  it("pushes to the named branch when it already exists on origin", () => {
+    pushSpecBranchFromOther();
+    git(repo, "fetch", "-q");
+    git(repo, "checkout", "-q", SPEC);
+    setStatus("03", "done");
+
+    const result = landDone("--branch", SPEC);
+
+    expect(result.status).toBe(0);
+    expect(git(origin, "log", "-1", "--format=%s", SPEC)).toBe("Mark Issue 03 as done");
+  });
+
+  it("refuses when the named branch is not the one checked out, naming both", () => {
+    setStatus("01", "done");
+    const before = git(repo, "rev-parse", "HEAD");
+
+    const result = landDone("--branch", SPEC);
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(`land-done: on 'main', not '${SPEC}'.`);
+    expect(git(repo, "rev-parse", "HEAD")).toBe(before);
+    expect(changedFiles()).toEqual([path("01")]);
+  });
+
+  it("still refuses a branch that is not the default one when no branch is named", () => {
+    git(repo, "checkout", "-q", "-b", SPEC);
+    setStatus("01", "done");
+    const before = git(repo, "rev-parse", "HEAD");
+
+    const result = landDone();
+
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain(`land-done: on '${SPEC}', not 'main'.`);
+    expect(git(repo, "rev-parse", "HEAD")).toBe(before);
+    expect(changedFiles()).toEqual([path("01")]);
+  });
+
+  it.each([
+    ["an unknown option", ["--force"]],
+    ["a stray argument", ["spec/v1"]],
+    ["--branch without a name", ["--branch"]],
+    ["--branch with an empty name", ["--branch", ""]],
+    ["--branch followed by an option", ["--branch", "--force"]],
+  ])("fails with a usage line for %s and commits nothing", (_name, args) => {
+    git(repo, "checkout", "-q", "-b", SPEC);
+    setStatus("01", "done");
+    const before = git(repo, "rev-parse", "HEAD");
+
+    const result = landDone(...args);
+
+    expect(result.status).not.toBe(0);
+    expect(result.stderr.trim()).toBe("usage: land-done [--branch <name>]");
+    expect(git(repo, "rev-parse", "HEAD")).toBe(before);
+    expect(changedFiles()).toEqual([path("01")]);
+  });
+
+  it("keeps the commit and prints the recovery when the push to the named branch is rejected", () => {
+    git(repo, "checkout", "-q", "-b", SPEC);
+    const remote = pushSpecBranchFromOther("merged.txt");
+    const before = git(repo, "rev-parse", "HEAD");
+    setStatus("01", "done");
+
+    const result = landDone("--branch", SPEC);
+
+    expect(result.status).not.toBe(0);
+    expect(result.stdout).toContain("Mark Issue 01 as done");
+    expect(result.stderr).toContain("the commit was made");
+    expect(result.stderr).toMatch(/git pull --rebase --autostash.*then.*git push/);
+    expect(git(repo, "log", "-1", "--format=%s")).toBe("Mark Issue 01 as done");
+    expect(git(repo, "rev-parse", "HEAD^")).toBe(before);
+    expect(git(origin, "rev-parse", SPEC)).toBe(remote);
   });
 });

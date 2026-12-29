@@ -232,16 +232,32 @@ To Land is to commit and push the Issue files a Run marked `done`, on the target
 
 ### Optional helper: `land-done`
 
-Landing as one command. Install it once: save this as an executable script on your `PATH`, for example `~/.local/bin/land-done`, and make it executable with `chmod +x`. It must run on the default branch. It commits and pushes only the changed Issue files whose status is `done`, and leaves everything else uncommitted. If `git push` is rejected because the remote moved on, for example because you merged Pull Requests after the Run, it keeps the commit and tells you to run `git pull --rebase --autostash`, then `git push`. `--autostash` is needed because the Issue files the Run left uncommitted would otherwise block the rebase. It never pulls or rebases on its own.
+Landing as one command. Install it once: save this as an executable script on your `PATH`, for example `~/.local/bin/land-done`, and make it executable with `chmod +x`. It must run on the default branch, unless you name another one with `--branch <name>`: `land-done --branch spec/v1` Lands on `spec/v1`, which must be the branch checked out, and pushes it to `spec/v1` on `origin`, also when the branch has no upstream set. It commits and pushes only the changed Issue files whose status is `done`, and leaves everything else uncommitted. If `git push` is rejected because the remote moved on, for example because you merged Pull Requests after the Run, it keeps the commit and tells you to run `git pull --rebase --autostash`, then `git push`. `--autostash` is needed because the Issue files the Run left uncommitted would otherwise block the rebase. It never pulls or rebases on its own.
 
 ```sh
 #!/bin/sh
 set -e
+usage() { echo "usage: land-done [--branch <name>]" >&2; exit 2; }
+target=
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --branch)
+      case "${2-}" in ''|-*) usage ;; esac
+      target=$2
+      shift 2 ;;
+    *) usage ;;
+  esac
+done
 cd "$(git rev-parse --show-toplevel)"
 branch=$(git symbolic-ref --short HEAD)
-default=$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||')
-default=${default:-main}
-[ "$branch" = "$default" ] || { echo "land-done: on '$branch', not '$default'." >&2; exit 1; }
+if [ -z "$target" ]; then
+  target=$(git symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null | sed 's|^origin/||')
+  target=${target:-main}
+  named=
+else
+  named=yes
+fi
+[ "$branch" = "$target" ] || { echo "land-done: on '$branch', not '$target'." >&2; exit 1; }
 
 files=$(git diff --name-only -- .scratch | grep '\.md$' \
   | while read -r f; do
@@ -257,15 +273,16 @@ esac
 echo "$files" | while read -r f; do git add -- "$f"; done
 git commit -q -m "$message"
 echo "land-done: committed \"$message\"."
-if ! git push -q; then
+push() { if [ -n "$named" ]; then git push -q origin "$target"; else git push -q; fi; }
+if ! push; then
   echo "land-done: the commit was made, but git push failed." >&2
   echo "land-done: if the remote moved on, run 'git pull --rebase --autostash', then 'git push'." >&2
   exit 1
 fi
-echo "land-done: pushed to '$default'."
+echo "land-done: pushed to '$target'."
 ```
 
-In Claude Code, run it with `! land-done`.
+In Claude Code, run it with `! land-done`. `--branch` came after the first version of this script: if you installed it before, replace your installed copy with the script above by hand to get it.
 
 ## Contributing
 

@@ -75,6 +75,7 @@ Then back to 1, or to writing Issues when you're out of them.
 | `sandcastle-pro run --count N` | Same, but work through up to N Issues one after another. |
 | `sandcastle-pro run --spec <feature>` | Same, but only for the Issues of the Spec in `.scratch/<feature>/`. Combines with `--count N`. |
 | `sandcastle-pro run --spec <feature> --issue <NN>` | Same, but work on Issue NN of that Spec alone, whatever other Issues are ready. |
+| `sandcastle-pro gate` | Run the configured Gate on what is checked out, without an Issue, an agent or a token. |
 
 With a linked install, run `sandcastle-pro ...` directly. With an npm install, use `npx sandcastle-pro ...`.
 
@@ -123,6 +124,18 @@ With `--spec <feature>`, where `<feature>` is the name of the Spec's directory u
 With `--spec <feature> --issue <NN>`, the Run catches up as usual, then works on Issue NN of that Spec alone, even when lower-numbered Issues are ready, so an urgent fix can go first. `7` and `07` name the same Issue. A named Issue that is `paused` is resumed. When another Issue is `paused`, the named one is still the one worked on, the Run says which Issue is paused, and a later Run resumes it. Blockers and stacking work as they always do, and a named Issue that can't start is refused with the reason: its status (only `ready-for-agent` and `paused` Issues can be worked on), its unfinished blockers, or a Stack with two or more tops. The Run then builds no other Issue instead, and exits with code 1. A number the Spec has no Issue file for is refused before anything changes, with a message naming the Spec. `--issue` needs `--spec`, because Issue numbers repeat between Specs, and can't be combined with `--count`; either mistake is a usage error (exit code 2).
 
 Run it from the target branch (usually `main`), with a clean working tree. The target branch is whichever branch is checked out: Issues start from it, and their Pull Requests target it. A Run never commits to the target branch: it marks merged Issues `done` in your working copy only, for you to [Land](#landing). It exits with code 1 when an Issue failed the Gate, kept an unfixed Critical Finding, got no valid Findings from its Review Session, is stacked on a branch that no longer exists locally, or has a reused branch that conflicts with its base. An Issue sent back because its Base Issue is no longer the top of the Stack does not make it exit 1. It prints the token usage per Issue at the end, then a "Next steps" block: the Pull Requests to merge, in order, any Issue that stopped and what to do about it, and, when the Run marked Issues `done` or opened Pull Requests, a reminder to run `land-done`.
+
+### `gate`
+
+`sandcastle-pro gate` runs the `gate` commands from `sandcastle-pro.config.json` on whatever is checked out, for example a branch no Issue belongs to, or the target branch after merging another branch in. It uses the same code as the Gate in a Run: the commands run in order, in the root of the current checkout (from any directory inside it), and it stops at the first command that fails. Unlike a Run, it doesn't use a new worktree, so what the commands install, such as `node_modules`, stays in the checkout. It needs no Issue, agent or token, changes no Issue file, commits nothing and pushes nothing. When the checkout has uncommitted changes, it says so and runs the Gate on them anyway.
+
+It prints each command's output, then the path of the full log, saved under `.sandcastle/logs/` with the other Gate logs. Its exit code says how the Gate went, so a script can act on it:
+
+| Exit code | Meaning |
+|---|---|
+| `0` | Every command passed. |
+| `1` | A command failed. The last line printed names it and its exit code. |
+| `2` | The Gate didn't run: `sandcastle-pro.config.json` is missing or invalid (with the same message as a Run), the directory is not in a git checkout, `gate` was given arguments, or another error stopped it, such as a log that could not be written. |
 
 ## Config
 

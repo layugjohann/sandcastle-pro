@@ -3,6 +3,7 @@
 import { parseArgs } from "node:util";
 import { resolveAuth } from "./auth.js";
 import { loadConfig, SANDBOXES, type SandboxChoice } from "./config.js";
+import { GATE_EXIT, runGateCommand } from "./gate-command.js";
 import { initProject } from "./init.js";
 import { checkIssue, checkSpec } from "./issue-store.js";
 import { parseRunArgs } from "./run-args.js";
@@ -12,6 +13,7 @@ import { withTerminalPrompt } from "./terminal-prompt.js";
 
 const USAGE = `Usage: npx sandcastle-pro init [--gate CMD ...] [--sandbox native|docker] [--non-interactive]
        npx sandcastle-pro run [--spec FEATURE] [--count N | --issue NN]
+       npx sandcastle-pro gate
 
   init   Make this project ready for Runs. Never overwrites an existing file.
          Checks Node, git and gh, naming each fix, and ends with the steps still left to do.
@@ -32,7 +34,13 @@ const USAGE = `Usage: npx sandcastle-pro init [--gate CMD ...] [--sandbox native
                          even when lower-numbered or paused Issues are ready; an Issue that can't start is refused
                          with the reason, and no other Issue is built instead. Needs --spec; not with --count
          Issues start from the branch that is checked out, and their Pull Requests target it.
-         At the usage limit the Issue is paused and the Run stops; the next run resumes it first.`;
+         At the usage limit the Issue is paused and the Run stops; the next run resumes it first.
+
+  gate   Run the configured Gate commands in order, in the root of the current checkout, as a Run's Gate does,
+         stopping at the first failure. Needs no Issue, agent or token, and changes no Issue file, commits nothing
+         and pushes nothing. Uncommitted changes are named and included. The full output goes to .sandcastle/logs/.
+         Exits 0 when every command passed, 1 when one failed (the last line names it), and 2 when the config is
+         missing or invalid.`;
 
 /**
  * The outcomes that make `run` exit 1, as the README lists them. An Issue sent back because its Base Issue is no longer
@@ -43,6 +51,17 @@ const FAILED = new Set<IssueResult["outcome"]>(["gate-failed", "critical-unfixed
 async function main(argv: string[]): Promise<number> {
   const [command, ...rest] = argv;
   if (command === "init") return init(rest);
+  if (command === "gate") {
+    if (rest.length > 0) {
+      console.error(`gate takes no arguments, got ${rest.join(" ")}.\n\n${USAGE}`);
+      return GATE_EXIT.error;
+    }
+    // An unexpected error (say, the log can't be written) must not exit 1, which a caller would read as a failing Gate.
+    return runGateCommand({ cwd: process.cwd() }).catch((error: unknown) => {
+      console.error(error instanceof Error ? error.message : error);
+      return GATE_EXIT.error;
+    });
+  }
   if (command !== "run") {
     console.error(command ? `Unknown command: ${command}\n\n${USAGE}` : USAGE);
     return 2;

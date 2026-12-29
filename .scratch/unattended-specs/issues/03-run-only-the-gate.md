@@ -1,21 +1,21 @@
 # 03: Run only the Gate
 
-Status: ready-for-agent
+Status: awaiting-merge
+Pull Request: https://github.com/layugjohann/sandcastle-pro/pull/61
 Blocked by: None
-Stacked on: issue/02-run-one-named-issue
 
 Spec: `.scratch/unattended-specs/spec.md` (stories 7, 8)
 
 **What to build:** `sandcastle-pro gate` runs the project's configured Gate commands on what is checked out, using the same code as the Gate in a Run. It needs no Issue, agent or token.
 
-- [ ] It runs the commands in the configured order, in the root of the current checkout, and stops at the first failure.
-- [ ] It exits 0 when every command passed, and 1 when one failed. Then the last lines printed name the command that failed.
-- [ ] A missing or invalid config gives the same message as in a Run, and an exit code other than 0 and 1, so that a caller can tell it from a failing Gate.
-- [ ] The full output is saved with the other Gate logs, and the path of the log is printed.
-- [ ] With uncommitted changes in the checkout, it says so and runs anyway.
-- [ ] It changes no Issue file, commits nothing and pushes nothing.
-- [ ] The usage text and the README describe the command.
-- [ ] Tests cover a passing Gate, a failing one, a missing config and uncommitted changes.
+- [x] It runs the commands in the configured order, in the root of the current checkout, and stops at the first failure.
+- [x] It exits 0 when every command passed, and 1 when one failed. Then the last lines printed name the command that failed.
+- [x] A missing or invalid config gives the same message as in a Run, and an exit code other than 0 and 1, so that a caller can tell it from a failing Gate.
+- [x] The full output is saved with the other Gate logs, and the path of the log is printed.
+- [x] With uncommitted changes in the checkout, it says so and runs anyway.
+- [x] It changes no Issue file, commits nothing and pushes nothing.
+- [x] The usage text and the README describe the command.
+- [x] Tests cover a passing Gate, a failing one, a missing config and uncommitted changes.
 
 ## Comments
 
@@ -243,3 +243,24 @@ AssertionError: expected [ Array(1) ] to deeply equal [ Array(1) ]
 ```
 
 **Gate failure fixed by hand**: the failing test compared `/var/...` with `/private/var/...`, the same macOS temp directory spelled two ways. `createTempRepo` in `test/helpers.ts` now returns the resolved path (commit b71f1ba on `issue/03-run-only-the-gate`).
+
+**Base Issue merged**: this Issue was stacked on Issue 02's branch `issue/02-run-one-named-issue`, whose work is now on the target branch `main`, and nothing is awaiting merge. The Run removed the `Stacked on:` line and started it from `main`.
+
+**Implementer skipped**: issue/03-run-only-the-gate already has 4 commits ahead of main, so the Run skips the Implementer and goes straight to the Review Session and the Gate.
+
+**Merged main into issue/03-run-only-the-gate**: main has 3 commits that issue/03-run-only-the-gate doesn't, so the Run merged main into issue/03-run-only-the-gate before the Review Session and the Gate.
+
+Usage: Review Session 4 input, 1,575 output, 32,504 cache creation, 55,870 cache read.
+
+**Review Session: Non-critical Findings**
+
+- `gate` prints the commands' output only after the whole Gate finishes, not as each command runs, so a long `npm ci` shows nothing for a while.
+- Run from a linked worktree, `gate` writes its log under that worktree's `.sandcastle/logs/`, while a Run writes its Gate logs under the main checkout's; arguably not 'with the other Gate logs' in that case.
+- When `.sandcastle/logs/` is not git-ignored (a project that didn't run `init`), logs from earlier `gate` runs make the next one report uncommitted changes.
+- The usage text in src/cli.ts says `gate` exits 2 only when the config is missing or invalid, while the README also lists not being in a git checkout, being given arguments and unexpected errors; the usage text could list them too.
+
+**Gate passed**: every command exited 0 (log: `.sandcastle/logs/gate-03-2026-12-29T06-29-55-484Z.log`).
+
+Usage: Body writer 2 input, 1,396 output, 38,219 cache creation, 12,023 cache read.
+
+**Pull Request opened**: https://github.com/layugjohann/sandcastle-pro/pull/61

@@ -7,7 +7,7 @@ import { readOptional } from "./files.js";
 import { AgentCallError, STAGE_NAMES, type AgentCall, type AgentResult, type Agent, type Effort, type Finding, type PausableStage, type Review, type TokenUsage } from "./agent.js";
 import { loadCodingStandards } from "./coding-standards.js";
 import { loadConfig, type Config } from "./config.js";
-import { runGate, withoutNpmExecPath, type GateResult } from "./gate.js";
+import { runGate, writeGateLog, type GateResult } from "./gate.js";
 import { baseOf, createIssueStore, mergeIssueFile, checkIssue, checkSpec, type BlockedIssue, type Issue, type IssueStore, type PausedAt } from "./issue-store.js";
 import { fenced } from "./markdown.js";
 import { buildBodyWriterPrompt, buildImplementerPrompt, buildResumePrompt, buildReviewPrompt } from "./prompt.js";
@@ -885,7 +885,7 @@ async function runIssue(picked: Issue, options: IssueContext): Promise<IssueResu
   }
 
   const gate = await withWorktree(repoDir, branch, (dir) => runGate(config.gate, dir));
-  const gateLog = await writeGateLog(repoDir, issue, gate);
+  const gateLog = await writeIssueGateLog(repoDir, issue, gate);
   if (!gate.passed) {
     // The branch is left as it is so the human can take over with full context.
     await store.comment(issue, `**Gate failed** (log: \`${gateLog}\`)\n\n${fenced(gate.output.trim())}`);
@@ -1410,24 +1410,10 @@ async function ensureBranch(repoDir: string, branch: string, from: string): Prom
   if (!exists) await git(repoDir, "branch", branch, from);
 }
 
-/** Where Gate logs go, relative to the repo root. Git-ignored by `init`. */
-const LOGS_DIR = ".sandcastle/logs";
-
-/**
- * Writes the Gate's full transcript, with the commit it ran on and the PATH it ran with, to its own file under
- * `.sandcastle/logs/`, so a passing Gate leaves a record too. Returns the path relative to the repo root.
- */
-async function writeGateLog(repoDir: string, issue: Issue, gate: GateResult): Promise<string> {
-  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-  const path = join(LOGS_DIR, `gate-${issue.id}-${stamp}.log`);
-  const header = [
-    `Issue ${issue.id}, branch ${issue.branch} at ${await git(repoDir, "rev-parse", "--short", issue.branch)}`,
-    `Gate ${gate.passed ? "passed" : "failed"}`,
-    `PATH=${withoutNpmExecPath(process.env).PATH ?? ""}`,
-  ];
-  await mkdir(join(repoDir, LOGS_DIR), { recursive: true });
-  await writeFile(join(repoDir, path), `${header.join("\n")}\n\n${gate.output}`);
-  return path;
+/** Writes the Issue's Gate log, naming the commit it ran on. Returns the path relative to the repo root. */
+async function writeIssueGateLog(repoDir: string, issue: Issue, gate: GateResult): Promise<string> {
+  const header = `Issue ${issue.id}, branch ${issue.branch} at ${await git(repoDir, "rev-parse", "--short", issue.branch)}`;
+  return writeGateLog(repoDir, issue.id, [header], gate);
 }
 
 async function withWorktree<T>(repoDir: string, branch: string, fn: (dir: string) => Promise<T>): Promise<T> {

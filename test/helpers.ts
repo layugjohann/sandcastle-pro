@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach } from "vitest";
@@ -64,7 +64,8 @@ export interface TempRepo {
 
 /** A real git repo on `main` in a temp directory, with one initial commit. */
 export function createTempRepo(): TempRepo {
-  const dir = mkdtempSync(join(tmpdir(), "sandcastle-pro-test-"));
+  // Resolved, because git prints resolved paths and macOS's temp directory is behind a symlink (/var -> /private/var).
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "sandcastle-pro-test-")));
   git(dir, "init", "-q", "-b", "main");
   git(dir, "config", "user.email", "test@example.com");
   git(dir, "config", "user.name", "Test");

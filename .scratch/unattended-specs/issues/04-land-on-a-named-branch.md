@@ -1,7 +1,8 @@
 # 04: Land on a branch other than the default one
 
-Status: ready-for-agent
+Status: in-progress
 Blocked by: None
+Stacked on: issue/03-run-only-the-gate
 
 Spec: `.scratch/unattended-specs/spec.md` (story 9)
 
@@ -14,3 +15,16 @@ Spec: `.scratch/unattended-specs/spec.md` (story 9)
 - [x] A rejected push gives the same advice as today and an exit code other than 0.
 - [x] The README explains the option, and says that an installed copy has to be replaced by hand to get it.
 - [x] Tests cover the points above. Existing `land-done` tests pass unchanged.
+
+## Comments
+
+Usage: Implementer 18 input, 5,571 output, 25,024 cache creation, 261,307 cache read; Review Session 4 input, 1,826 output, 18,389 cache creation, 40,304 cache read.
+
+**Review Session: Non-critical Findings**
+
+- With --branch, the README script pushes with `git push -q origin "$target"`. If a tag has the same name as the branch, git rejects the push because the name could mean either one. Pushing `HEAD:refs/heads/$target` would avoid that. This only happens in an unusual repo setup; normal use works and is tested.
+- The `named` flag and the one-line `push()` function exist only to choose between `git push` and `git push origin <target>`. Setting the push arguments once when the options are read, for example in a variable or with `set --`, would be simpler and would remove the extra flag.
+
+**Gate passed**: every command exited 0 (log: `.sandcastle/logs/gate-04-2026-12-29T06-36-55-132Z.log`).
+
+Usage: Body writer 2 input, 1,146 output, 23,068 cache creation, 12,023 cache read.

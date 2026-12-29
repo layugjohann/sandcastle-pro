@@ -1,6 +1,6 @@
 # 01: Run only one Spec's Issues
 
-Status: awaiting-merge
+Status: done
 Pull Request: https://github.com/layugjohann/sandcastle-pro/pull/59
 Blocked by: None
 

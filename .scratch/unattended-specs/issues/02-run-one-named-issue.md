@@ -1,6 +1,6 @@
 # 02: Run one named Issue
 
-Status: awaiting-merge
+Status: done
 Pull Request: https://github.com/layugjohann/sandcastle-pro/pull/60
 Blocked by: 01
 Stacked on: issue/01-run-only-one-specs-issues

@@ -1,6 +1,6 @@
 # 01: Run only one Spec's Issues
 
-Status: ready-for-agent
+Status: in-progress
 Blocked by: None
 
 Spec: `.scratch/unattended-specs/spec.md` (stories 1–4)
@@ -17,3 +17,18 @@ Spec: `.scratch/unattended-specs/spec.md` (stories 1–4)
 - [x] With a branch other than the default one checked out, that branch is the target branch: Issues start from it, and their Pull Requests target it. A test covers this together with `--spec`.
 - [x] The usage text and the README describe the option.
 - [x] Tests cover the points above with two Specs whose Issue numbers overlap. Existing tests pass unchanged.
+
+## Comments
+
+Usage: Implementer 40 input, 16,969 output, 100,224 cache creation, 1,589,410 cache read; Review Session 10 input, 2,388 output, 31,408 cache creation, 177,401 cache read.
+
+**Review Session: Non-critical Findings**
+
+- checkSpec is called both in src/cli.ts (before loadConfig/resolveAuth) and again at the start of runWorkflow, so the CLI path scans .scratch/ twice. The early CLI call is there so a typo is reported before the token is read; the second call could be skipped or the comment could say why both exist.
+- Duplicated logic: specsWithIssues re-implements the scan of .scratch/<feature>/issues/ that createIssueStore's listIssueFiles already does, and init.ts has a third similar scan (hasIssues). A shared helper would avoid the three drifting apart.
+- In src/run-workflow.ts the import list puts checkSpec after mergeIssueFile, breaking the alphabetical order the surrounding imports follow.
+- No test runs the CLI to check that a refused --spec exits with a non-zero code. It works today because main()'s rejection handler exits 1, but only runWorkflow's throw is tested.
+
+**Gate passed**: every command exited 0 (log: `.sandcastle/logs/gate-01-2026-12-29T05-33-08-382Z.log`).
+
+Usage: Body writer 2 input, 1,359 output, 31,764 cache creation, 12,023 cache read.

@@ -1,6 +1,6 @@
 # 03: Run only the Gate
 
-Status: awaiting-merge
+Status: done
 Pull Request: https://github.com/layugjohann/sandcastle-pro/pull/61
 Blocked by: None
 

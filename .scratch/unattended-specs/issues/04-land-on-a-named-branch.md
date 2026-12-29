@@ -1,6 +1,6 @@
 # 04: Land on a branch other than the default one
 
-Status: awaiting-merge
+Status: done
 Pull Request: https://github.com/layugjohann/sandcastle-pro/pull/62
 Blocked by: None
 Stacked on: issue/03-run-only-the-gate

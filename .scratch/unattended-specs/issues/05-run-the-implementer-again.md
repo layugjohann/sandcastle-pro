@@ -1,6 +1,6 @@
 # 05: Run the Implementer again on an Issue that has commits
 
-Status: awaiting-merge
+Status: done
 Pull Request: https://github.com/layugjohann/sandcastle-pro/pull/63
 Blocked by: 02
 Stacked on: issue/04-land-on-a-named-branch

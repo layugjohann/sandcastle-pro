@@ -9,12 +9,14 @@ export function buildImplementerPrompt(
   glossary: string | undefined,
   gate: readonly string[],
   sandbox: SandboxChoice,
+  { earlierAttempt = false }: { earlierAttempt?: boolean } = {},
 ): string {
   const sections = [
     "You are the Implementer. Turn the Issue below into commits on the current branch.",
     "Work only on what the Issue asks for. Commit your work before you finish.",
-    `## Issue\n\n${issue.text.trim()}`,
   ];
+  if (earlierAttempt) sections.push(EARLIER_ATTEMPT_SECTION);
+  sections.push(`## Issue\n\n${issue.text.trim()}`);
   if (issue.spec) sections.push(`## Spec\n\n${issue.spec.trim()}`);
   if (glossary) sections.push(`## Glossary\n\nUse these terms exactly.\n\n${glossary.trim()}`);
   sections.push(
@@ -27,6 +29,13 @@ export function buildImplementerPrompt(
   if (sandbox === "native") sections.push(SANDBOX_SECTION);
   return `${sections.join("\n\n")}\n`;
 }
+
+/** For an Issue the human set back to `ready-for-agent` and named with `--reimplement`, whose branch keeps its commits. */
+const EARLIER_ATTEMPT_SECTION = `## Earlier attempt
+
+The current branch already has commits from an earlier attempt at this Issue. Keep them, and build on them.
+The Issue below may have been corrected since, and its comments record what earlier Runs found.
+Change the earlier commits' work where the Issue or those comments ask for it, with new commits on top.`;
 
 export interface ReviewContext {
   branch: string;

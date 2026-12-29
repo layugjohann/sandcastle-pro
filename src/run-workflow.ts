@@ -8,7 +8,7 @@ import { AgentCallError, STAGE_NAMES, type AgentCall, type AgentResult, type Age
 import { loadCodingStandards } from "./coding-standards.js";
 import { loadConfig, type Config } from "./config.js";
 import { runGate, withoutNpmExecPath, type GateResult } from "./gate.js";
-import { baseOf, createIssueStore, mergeIssueFile, checkSpec, type BlockedIssue, type Issue, type IssueStore, type PausedAt } from "./issue-store.js";
+import { baseOf, createIssueStore, mergeIssueFile, checkIssue, checkSpec, type BlockedIssue, type Issue, type IssueStore, type PausedAt } from "./issue-store.js";
 import { fenced } from "./markdown.js";
 import { buildBodyWriterPrompt, buildImplementerPrompt, buildResumePrompt, buildReviewPrompt } from "./prompt.js";
 import { createGitHubPublisher, type Publisher, type PullRequestStatus } from "./publisher.js";
@@ -40,6 +40,12 @@ export interface RunOptions {
    * refused before anything changes. Ignored when `store` is given. Defaults to every Spec.
    */
   spec?: string;
+  /**
+   * The number of the one Issue this Run works on, as `7` or `07`, instead of the next ready one. Needs `spec`, since
+   * numbers repeat between Specs, and can't be combined with `count`. A number the Spec doesn't have is refused before
+   * anything changes; an Issue that can't start is refused after catch-up, with `RunResult.refused` saying why.
+   */
+  issue?: string;
   log?: (line: string) => void;
 }
 
@@ -100,6 +106,8 @@ export interface RunResult {
   issues: IssueResult[];
   /** The Issues the Run's catch-up step marked `done` in the working copy, which the human Lands with `land-done`. */
   done: Issue[];
+  /** Why the Issue named with `issue` was not worked on. Absent when it was, or when no Issue was named. */
+  refused?: string;
 }
 
 /**
@@ -116,7 +124,9 @@ export async function runWorkflow(options: RunOptions): Promise<RunResult> {
   if (!Number.isInteger(count) || count < 1) {
     throw new Error(`count must be a positive whole number, got ${count}.`);
   }
+  const named = options.issue === undefined ? undefined : issueNumber(options);
   if (options.spec !== undefined) await checkSpec(options.repoDir, options.spec);
+  if (named !== undefined) await checkIssue(options.repoDir, options.spec!, options.issue!);
   const targetBranch = options.targetBranch ?? (await git(options.repoDir, "branch", "--show-current"));
   if (!targetBranch) throw new Error("No target branch: check out a branch, or pass targetBranch.");
   const config = options.config ?? (await loadConfig(options.repoDir));
@@ -133,8 +143,10 @@ export async function runWorkflow(options: RunOptions): Promise<RunResult> {
   const caughtUp = await markMergedIssuesDone(context);
 
   const issues: IssueResult[] = [];
+  let refused: string | undefined;
   try {
-    await runIssues(issues, count, context, caughtUp.unstackable);
+    if (named === undefined) await runIssues(issues, count, context, caughtUp.unstackable);
+    else refused = await runNamedIssue(issues, named, context, caughtUp.unstackable);
   } finally {
     // Printed even when an Issue throws, so the cost of the Issues already finished is not lost.
     if (issues.length > 0) {
@@ -161,7 +173,43 @@ export async function runWorkflow(options: RunOptions): Promise<RunResult> {
       targetBranch,
     }),
   );
-  return { issues, done: caughtUp.done };
+  return refused === undefined ? { issues, done: caughtUp.done } : { issues, done: caughtUp.done, refused };
+}
+
+/** The number `options.issue` names, after checking it is a number, `spec` is set and `count` is not. */
+function issueNumber(options: RunOptions): number {
+  if (!/^\d+$/.test(options.issue!) || Number(options.issue) < 1) throw new Error(`issue must be an Issue number such as 7 or 07, got ${JSON.stringify(options.issue)}.`);
+  if (options.spec === undefined) throw new Error("issue needs spec: Issue numbers repeat between Specs.");
+  if (options.count !== undefined) throw new Error("issue can't be combined with count: a Run with a named Issue works on that Issue alone.");
+  return Number(options.issue);
+}
+
+/**
+ * Works on the Issue numbered `number` alone, pushing its result onto `issues`, or returns why it can't start. Never
+ * works on another Issue instead, even when one is `paused`.
+ */
+async function runNamedIssue(issues: IssueResult[], number: number, context: IssueContext, unstackable: Unstackable): Promise<string | undefined> {
+  const { store, log, targetBranch } = context;
+  const named = await store.named(number);
+  const refuse = (reason: string): string => {
+    log(`Not starting the named Issue: ${reason} The Run works on no other Issue instead.`);
+    return reason;
+  };
+  if (named.kind === "missing") return refuse(`Spec ${JSON.stringify(context.spec)} has no Issue numbered ${number}.`);
+  const { issue } = named;
+  if (named.kind === "status") {
+    return refuse(`Issue ${issue.id} is ${issue.status ?? "without a known status"}, and only a ready-for-agent or paused Issue can be worked on.`);
+  }
+  if (named.kind === "blocked") return refuse(blockedLines([named.blocked]).join(" ") || `Issue ${issue.id} can't start.`);
+  for (const other of named.otherPaused) {
+    log(`Issue ${other.id} is paused too, but this Run works on the named Issue ${issue.id}; a later Run resumes Issue ${other.id}.`);
+  }
+  // A paused Issue already has its work on its base, so only a new start is refused.
+  const base = baseOf(issue, targetBranch);
+  const unsafe = issue.status === "paused" ? undefined : unstackable.get(base);
+  if (unsafe) return refuse(`Issue ${issue.id} would be stacked on Issue ${unsafe.issue.id}'s branch ${base}, but ${unsafe.reason}.`);
+  issues.push(await runIssue(issue, context));
+  return undefined;
 }
 
 /** The status each outcome that stops an Issue leaves it in. */

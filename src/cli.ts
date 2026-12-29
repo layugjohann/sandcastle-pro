@@ -56,7 +56,11 @@ async function main(argv: string[]): Promise<number> {
       console.error(`gate takes no arguments, got ${rest.join(" ")}.\n\n${USAGE}`);
       return GATE_EXIT.error;
     }
-    return runGateCommand({ cwd: process.cwd() });
+    // An unexpected error (say, the log can't be written) must not exit 1, which a caller would read as a failing Gate.
+    return runGateCommand({ cwd: process.cwd() }).catch((error: unknown) => {
+      console.error(error instanceof Error ? error.message : error);
+      return GATE_EXIT.error;
+    });
   }
   if (command !== "run") {
     console.error(command ? `Unknown command: ${command}\n\n${USAGE}` : USAGE);

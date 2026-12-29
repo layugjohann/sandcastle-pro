@@ -1,6 +1,7 @@
 # 04: Land on a branch other than the default one
 
-Status: in-progress
+Status: awaiting-merge
+Pull Request: https://github.com/layugjohann/sandcastle-pro/pull/62
 Blocked by: None
 Stacked on: issue/03-run-only-the-gate
 
@@ -28,3 +29,7 @@ Usage: Implementer 18 input, 5,571 output, 25,024 cache creation, 261,307 cache 
 **Gate passed**: every command exited 0 (log: `.sandcastle/logs/gate-04-2026-12-29T06-36-55-132Z.log`).
 
 Usage: Body writer 2 input, 1,146 output, 23,068 cache creation, 12,023 cache read.
+
+**Pull Request opened**: https://github.com/layugjohann/sandcastle-pro/pull/62
+
+Stacked on Base Issue 03: this Pull Request targets `issue/03-run-only-the-gate`, the branch of https://github.com/layugjohann/sandcastle-pro/pull/61. Merge that Pull Request first.

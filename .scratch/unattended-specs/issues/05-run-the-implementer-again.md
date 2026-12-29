@@ -1,7 +1,8 @@
 # 05: Run the Implementer again on an Issue that has commits
 
-Status: ready-for-agent
+Status: in-progress
 Blocked by: 02
+Stacked on: issue/04-land-on-a-named-branch
 
 Spec: `.scratch/unattended-specs/spec.md` (story 10)
 
@@ -17,3 +18,16 @@ Spec: `.scratch/unattended-specs/spec.md` (story 10)
 - [x] `--reimplement` without `--issue` is a usage error.
 - [x] The usage text and the README describe the option. The README also mentions it where it says that the Implementer is skipped, and where it says to set a failed Issue back to `ready-for-agent`.
 - [x] Tests cover the points above. Existing tests pass unchanged.
+
+## Comments
+
+Usage: Implementer 42 input, 13,371 output, 65,877 cache creation, 1,170,633 cache read; Review Session 12 input, 3,362 output, 31,861 cache creation, 212,904 cache read.
+
+**Review Session: Non-critical Findings**
+
+- catchUpWithBase takes a beforeImplementer flag only to choose between two wordings of the stage lists; passing the stage wording in directly would be simpler.
+- In runIssue, `options.issue !== undefined` in the `again` condition is redundant: runWorkflow already throws when reimplement is set without issue.
+
+**Gate passed**: every command exited 0 (log: `.sandcastle/logs/gate-05-2026-12-29T06-47-38-807Z.log`).
+
+Usage: Body writer 2 input, 1,464 output, 32,435 cache creation, 12,023 cache read.

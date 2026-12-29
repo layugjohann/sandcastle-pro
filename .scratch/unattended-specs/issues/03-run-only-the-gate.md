@@ -1,6 +1,7 @@
 # 03: Run only the Gate
 
-Status: in-progress
+Status: awaiting-merge
+Pull Request: https://github.com/layugjohann/sandcastle-pro/pull/61
 Blocked by: None
 
 Spec: `.scratch/unattended-specs/spec.md` (stories 7, 8)
@@ -261,3 +262,5 @@ Usage: Review Session 4 input, 1,575 output, 32,504 cache creation, 55,870 cache
 **Gate passed**: every command exited 0 (log: `.sandcastle/logs/gate-03-2026-12-29T06-29-55-484Z.log`).
 
 Usage: Body writer 2 input, 1,396 output, 38,219 cache creation, 12,023 cache read.
+
+**Pull Request opened**: https://github.com/layugjohann/sandcastle-pro/pull/61

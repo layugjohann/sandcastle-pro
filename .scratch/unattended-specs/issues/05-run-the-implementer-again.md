@@ -1,6 +1,7 @@
 # 05: Run the Implementer again on an Issue that has commits
 
-Status: in-progress
+Status: awaiting-merge
+Pull Request: https://github.com/layugjohann/sandcastle-pro/pull/63
 Blocked by: 02
 Stacked on: issue/04-land-on-a-named-branch
 
@@ -31,3 +32,7 @@ Usage: Implementer 42 input, 13,371 output, 65,877 cache creation, 1,170,633 cac
 **Gate passed**: every command exited 0 (log: `.sandcastle/logs/gate-05-2026-12-29T06-47-38-807Z.log`).
 
 Usage: Body writer 2 input, 1,464 output, 32,435 cache creation, 12,023 cache read.
+
+**Pull Request opened**: https://github.com/layugjohann/sandcastle-pro/pull/63
+
+Stacked on Base Issue 04: this Pull Request targets `issue/04-land-on-a-named-branch`, the branch of https://github.com/layugjohann/sandcastle-pro/pull/62. Merge that Pull Request first.

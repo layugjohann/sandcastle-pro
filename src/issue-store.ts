@@ -101,6 +101,15 @@ export async function checkSpec(repoDir: string, spec: string): Promise<void> {
   throw new Error(`Spec ${JSON.stringify(spec)} ${why}: there are no Issue files under .scratch/${spec}/issues/. ${known}`);
 }
 
+/**
+ * Throws, naming the Spec, unless `spec` has an Issue numbered `issue` (`7` and `07` are the same). Reads only, so a
+ * refused number changes nothing.
+ */
+export async function checkIssue(repoDir: string, spec: string, issue: string): Promise<void> {
+  if ((await createIssueStore(repoDir, { spec }).named(Number(issue))).kind !== "missing") return;
+  throw new Error(`Spec ${JSON.stringify(spec)} has no Issue ${issue}: there is no Issue file numbered ${issue} under .scratch/${spec}/issues/.`);
+}
+
 export interface PausedAt {
   sessionId: string;
   stage: PausableStage;
@@ -132,6 +141,17 @@ export interface StackTop {
   pullRequest: string | undefined;
 }
 
+/**
+ * What `named()` found for an Issue number. `ready`: the Issue as `next()` would return it, with the other `paused`
+ * Issues it goes ahead of. `missing`: no Issue file has the number. `status`: the Issue is neither `ready-for-agent` nor
+ * `paused`. `blocked`: it is `ready-for-agent` but can't start, and why, as `blocked()` would say.
+ */
+export type NamedIssue =
+  | { kind: "ready"; issue: Issue; otherPaused: Issue[] }
+  | { kind: "missing" }
+  | { kind: "status"; issue: Issue }
+  | { kind: "blocked"; issue: Issue; blocked: BlockedIssue };
+
 export interface IssueStore {
   /**
    * The next Issue a Run should work on: the lowest-numbered `paused` one, else the lowest-numbered unblocked
@@ -140,6 +160,12 @@ export interface IssueStore {
    * do not block, and nothing but a `paused` Issue is returned while the Stack has two or more tops.
    */
   next(): Promise<Issue | null>;
+  /**
+   * The Issue numbered `number` (so `7` and `07` are the same), if it can start under the same rules as `next()`: a
+   * `paused` one is resumed, and a `ready-for-agent` one must have its blockers satisfied and a Stack it can build on.
+   * Unlike `next()`, another Issue being `paused` or lower-numbered does not matter.
+   */
+  named(number: number): Promise<NamedIssue>;
   /**
    * The `ready-for-agent` Issues that `next()` skips, each with its blockers that are not `done`, and with
    * `tooManyToStack` when `"stack": true` and two or more of those blockers are unmerged. With `"stack": "run"`, each
@@ -361,16 +387,25 @@ function blockedInRunMode(files: readonly IssueFile[]): BlockedIssue[] {
   const result: BlockedIssue[] = [];
   for (const file of files) {
     if (file.status !== "ready-for-agent") continue;
-    const blockers = unfinishedBlockers(file, files);
-    if (state.kind === "ambiguous") {
-      result.push({ id: file.id, blockers, tops: state.tops.map(toStackTop) });
-      continue;
-    }
-    const { ready, outsideStack } = runReadiness(file, files, state);
-    if (ready) continue;
-    result.push(outsideStack ? { id: file.id, blockers, outsideStack } : { id: file.id, blockers });
+    const blocked = whyBlockedInRunMode(file, files, state);
+    if (blocked) result.push(blocked);
   }
   return result;
+}
+
+/** Why a `ready-for-agent` `file` can't start with `"stack": "run"`, or undefined when it can. */
+function whyBlockedInRunMode(file: IssueFile, files: readonly IssueFile[], state: StackState): BlockedIssue | undefined {
+  const blockers = unfinishedBlockers(file, files);
+  if (state.kind === "ambiguous") return { id: file.id, blockers, tops: state.tops.map(toStackTop) };
+  const { ready, outsideStack } = runReadiness(file, files, state);
+  if (ready) return undefined;
+  return outsideStack ? { id: file.id, blockers, outsideStack } : { id: file.id, blockers };
+}
+
+/** Why a `ready-for-agent` `file` that `readiness()` refused can't start without `"stack": "run"`. */
+function whyBlocked(file: IssueFile, files: readonly IssueFile[], stack: StackMode): BlockedIssue {
+  const blockers = unfinishedBlockers(file, files);
+  return stack && blockers.length > 1 ? { id: file.id, blockers, tooManyToStack: true } : { id: file.id, blockers };
 }
 
 function branchOf(path: string): string {
@@ -452,15 +487,25 @@ export function createIssueStore(repoDir: string, options: IssueStoreOptions = {
       return null;
     },
 
+    async named(number) {
+      const files = await readIssues();
+      const file = files.find((f) => f.number === number);
+      if (!file) return { kind: "missing" };
+      const otherPaused = () => Promise.all(files.filter((f) => f.status === "paused" && f !== file).map((f) => toIssue(f)));
+      if (file.status === "paused") return { kind: "ready", issue: await toIssue(file), otherPaused: await otherPaused() };
+      if (file.status !== "ready-for-agent") return { kind: "status", issue: await toIssue(file) };
+      const { ready, stackOn, top } = readiness(file, files, stack);
+      if (ready) return { kind: "ready", issue: await toIssue(file, stackOn, top), otherPaused: await otherPaused() };
+      const blocked = stack === "run" ? whyBlockedInRunMode(file, files, stackState(files))! : whyBlocked(file, files, stack);
+      return { kind: "blocked", issue: await toIssue(file), blocked };
+    },
+
     async blocked() {
       const files = await readIssues();
       if (stack === "run") return blockedInRunMode(files);
       return files
         .filter((f) => f.status === "ready-for-agent" && !readiness(f, files, stack).ready)
-        .map((f): BlockedIssue => {
-          const blockers = unfinishedBlockers(f, files);
-          return stack && blockers.length > 1 ? { id: f.id, blockers, tooManyToStack: true } : { id: f.id, blockers };
-        })
+        .map((f) => whyBlocked(f, files, stack))
         .filter((b) => b.blockers.length > 0);
     },
 

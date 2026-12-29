@@ -1,6 +1,7 @@
 # 02: Run one named Issue
 
-Status: in-progress
+Status: awaiting-merge
+Pull Request: https://github.com/layugjohann/sandcastle-pro/pull/60
 Blocked by: 01
 Stacked on: issue/01-run-only-one-specs-issues
 
@@ -33,3 +34,7 @@ Usage: Implementer 50 input, 22,205 output, 83,507 cache creation, 1,615,350 cac
 **Gate passed**: every command exited 0 (log: `.sandcastle/logs/gate-02-2026-12-29T05-42-58-895Z.log`).
 
 Usage: Body writer 2 input, 1,169 output, 33,469 cache creation, 12,023 cache read.
+
+**Pull Request opened**: https://github.com/layugjohann/sandcastle-pro/pull/60
+
+Stacked on Base Issue 01: this Pull Request targets `issue/01-run-only-one-specs-issues`, the branch of https://github.com/layugjohann/sandcastle-pro/pull/59. Merge that Pull Request first.

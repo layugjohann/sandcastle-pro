@@ -135,7 +135,7 @@ It prints each command's output, then the path of the full log, saved under `.sa
 |---|---|
 | `0` | Every command passed. |
 | `1` | A command failed. The last line printed names it and its exit code. |
-| `2` | The Gate didn't run: `sandcastle-pro.config.json` is missing or invalid (with the same message as a Run), the directory is not in a git checkout, or `gate` was given arguments. |
+| `2` | The Gate didn't run: `sandcastle-pro.config.json` is missing or invalid (with the same message as a Run), the directory is not in a git checkout, `gate` was given arguments, or another error stopped it, such as a log that could not be written. |
 
 ## Config
 

@@ -46,6 +46,12 @@ export interface RunOptions {
    * anything changes; an Issue that can't start is refused after catch-up, with `RunResult.refused` saying why.
    */
   issue?: string;
+  /**
+   * Runs the Implementer on the Issue named with `issue` even when its branch already has commits, as for an Issue that
+   * failed and that the human corrected. The commits stay, and the Implementer adds to them. Needs `issue`. Changes
+   * nothing for an Issue whose branch has no commits yet, or one that is `paused`.
+   */
+  reimplement?: boolean;
   log?: (line: string) => void;
 }
 
@@ -124,6 +130,7 @@ export async function runWorkflow(options: RunOptions): Promise<RunResult> {
   if (!Number.isInteger(count) || count < 1) {
     throw new Error(`count must be a positive whole number, got ${count}.`);
   }
+  if (options.reimplement && options.issue === undefined) throw new Error("reimplement needs issue, so that it only ever applies to a named Issue.");
   const named = options.issue === undefined ? undefined : issueNumber(options);
   if (options.spec !== undefined) await checkSpec(options.repoDir, options.spec);
   if (named !== undefined) await checkIssue(options.repoDir, options.spec!, options.issue!);
@@ -814,14 +821,23 @@ async function runIssue(picked: Issue, options: IssueContext): Promise<IssueResu
   const usage: IssueUsage = {};
 
   const done = resume ? undefined : await finishedWork(repoDir, branch, base);
-  if (done) {
+  // Only a new start of the named Issue: a paused one is resumed in the stage it stopped in.
+  const again = done !== undefined && options.reimplement === true && options.issue !== undefined && picked.status === "ready-for-agent";
+  if (done && again) {
+    const note = `${branch} already has ${done} ahead of ${base}, and the Run was started with --reimplement, so the Implementer runs again on top of them, before the Review Session and the Gate.`;
+    await store.comment(issue, `**Implementer ran again**: ${note}`);
+    log(`Issue ${issue.id}: ${note}`);
+    const conflicted = await catchUpWithBase(issue, base, usage, options, { beforeImplementer: true });
+    if (conflicted) return conflicted;
+  } else if (done) {
     const note = `${branch} already has ${done} ahead of ${base}, so the Run skips the Implementer and goes straight to the Review Session and the Gate.`;
     await store.comment(issue, `**Implementer skipped**: ${note}`);
     log(`Issue ${issue.id}: ${note}`);
     const conflicted = await catchUpWithBase(issue, base, usage, options);
     if (conflicted) return conflicted;
-  } else if (resume?.stage !== "review-session") {
-    const implemented = await implement(issue, options, { model, effort, base, resumeSession: resume?.sessionId });
+  }
+  if (again || (!done && resume?.stage !== "review-session")) {
+    const implemented = await implement(issue, options, { model, effort, base, resumeSession: resume?.sessionId, earlierAttempt: again });
     usage.implementer = implemented.usage;
     if (implemented.kind === "limit-reached") return pauseAtLimit(issue, { stage: "implementer", sessionId: implemented.sessionId }, usage, options);
   }
@@ -926,10 +942,10 @@ async function runIssue(picked: Issue, options: IssueContext): Promise<IssueResu
 async function implement(
   issue: Issue,
   options: IssueContext,
-  { model, effort, base, resumeSession }: { model: string; effort: Effort; base: string; resumeSession?: string },
+  { model, effort, base, resumeSession, earlierAttempt }: { model: string; effort: Effort; base: string; resumeSession?: string; earlierAttempt?: boolean },
 ): Promise<AgentResult> {
   const { repoDir, config, log } = options;
-  const prompt = buildImplementerPrompt(issue, await readOptional(join(repoDir, "GLOSSARY.md")), config.gate, config.sandbox);
+  const prompt = buildImplementerPrompt(issue, await readOptional(join(repoDir, "GLOSSARY.md")), config.gate, config.sandbox, { earlierAttempt });
   const iterations = resumeSession ? 1 : config.maxIterations.implementer;
   const usages: (TokenUsage | undefined)[] = [];
   const total = () => (usages.every((u) => u !== undefined) ? sumUsage(usages as TokenUsage[]) : undefined);
@@ -1188,8 +1204,16 @@ async function tryMergeBase(repoDir: string, branch: string, base: string, file:
  * publishing, and the Issue goes on. Any other conflict, or a failed merge, leaves the branch as it was and sends the
  * Issue to `ready-for-human`, returning its result.
  */
-async function catchUpWithBase(issue: Issue, base: string, usage: IssueUsage, options: IssueContext): Promise<IssueResult | undefined> {
+async function catchUpWithBase(
+  issue: Issue,
+  base: string,
+  usage: IssueUsage,
+  options: IssueContext,
+  { beforeImplementer = false }: { beforeImplementer?: boolean } = {},
+): Promise<IssueResult | undefined> {
   const { repoDir, store, log } = options;
+  const stages = beforeImplementer ? "the Implementer, the Review Session and the Gate" : "the Review Session and the Gate";
+  const notRun = beforeImplementer ? "the Implementer, the Review Session or the Gate" : "the Review Session or the Gate";
   const { branch } = issue;
   const behind = Number(await git(repoDir, "rev-list", "--count", `${branch}..${base}`));
   if (behind === 0) return undefined;
@@ -1197,7 +1221,7 @@ async function catchUpWithBase(issue: Issue, base: string, usage: IssueUsage, op
   const commits = behind === 1 ? "1 commit" : `${behind} commits`;
   const failed = await tryMergeBase(repoDir, branch, base, file);
   if (failed === undefined) {
-    const note = `${base} has ${commits} that ${branch} doesn't, so the Run merged ${base} into ${branch} before the Review Session and the Gate.`;
+    const note = `${base} has ${commits} that ${branch} doesn't, so the Run merged ${base} into ${branch} before ${stages}.`;
     await store.comment(issue, `**Merged ${base} into ${branch}**: ${note}`);
     log(`Issue ${issue.id}: ${note}`);
     return undefined;
@@ -1212,7 +1236,7 @@ async function catchUpWithBase(issue: Issue, base: string, usage: IssueUsage, op
   const nextStep = `merge \`${base}\` into \`${branch}\`, resolve the conflicts, then set \`ready-for-agent\``;
   await store.comment(
     issue,
-    `**Could not merge ${base} into ${branch}**: ${base} has ${commits} that ${branch} doesn't, but ${why}. The branch is left as it was, and the Run did not run the Review Session or the Gate, or open a Pull Request. Merge \`${base}\` into \`${branch}\`, resolve the conflicts, then set this Issue back to ready-for-agent.`,
+    `**Could not merge ${base} into ${branch}**: ${base} has ${commits} that ${branch} doesn't, but ${why}. The branch is left as it was, and the Run did not run ${notRun}, or open a Pull Request. Merge \`${base}\` into \`${branch}\`, resolve the conflicts, then set this Issue back to ready-for-agent.`,
   );
   await store.transition(issue, "ready-for-human");
   log(`Issue ${issue.id}: ${branch} is behind ${base}, and ${why}, so it goes to ready-for-human.`);

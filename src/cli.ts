@@ -12,7 +12,7 @@ import { createSandcastleAgent } from "./sandcastle-agent.js";
 import { withTerminalPrompt } from "./terminal-prompt.js";
 
 const USAGE = `Usage: npx sandcastle-pro init [--gate CMD ...] [--sandbox native|docker] [--non-interactive]
-       npx sandcastle-pro run [--spec FEATURE] [--count N | --issue NN]
+       npx sandcastle-pro run [--spec FEATURE] [--count N | --issue NN [--reimplement]]
        npx sandcastle-pro gate
 
   init   Make this project ready for Runs. Never overwrites an existing file.
@@ -33,6 +33,9 @@ const USAGE = `Usage: npx sandcastle-pro init [--gate CMD ...] [--sandbox native
          --issue NN      after catch-up, work on Issue NN of the --spec Spec alone (7 and 07 are the same),
                          even when lower-numbered or paused Issues are ready; an Issue that can't start is refused
                          with the reason, and no other Issue is built instead. Needs --spec; not with --count
+         --reimplement   run the Implementer on the --issue Issue even when its branch already has commits, as for
+                         an Issue you corrected after it failed; the commits stay and the Implementer adds to them.
+                         Without it, such a branch skips the Implementer. A paused Issue is resumed as usual. Needs --issue
          Issues start from the branch that is checked out, and their Pull Requests target it.
          At the usage limit the Issue is paused and the Run stops; the next run resumes it first.
 

@@ -8,7 +8,7 @@ import { AgentCallError, STAGE_NAMES, type AgentCall, type AgentResult, type Age
 import { loadCodingStandards } from "./coding-standards.js";
 import { loadConfig, type Config } from "./config.js";
 import { runGate, withoutNpmExecPath, type GateResult } from "./gate.js";
-import { baseOf, createIssueStore, mergeIssueFile, type BlockedIssue, type Issue, type IssueStore, type PausedAt } from "./issue-store.js";
+import { baseOf, createIssueStore, mergeIssueFile, checkSpec, type BlockedIssue, type Issue, type IssueStore, type PausedAt } from "./issue-store.js";
 import { fenced } from "./markdown.js";
 import { buildBodyWriterPrompt, buildImplementerPrompt, buildResumePrompt, buildReviewPrompt } from "./prompt.js";
 import { createGitHubPublisher, type Publisher, type PullRequestStatus } from "./publisher.js";
@@ -35,6 +35,11 @@ export interface RunOptions {
   targetBranch?: string;
   /** The most Issues this Run processes, one after another. Defaults to 1. */
   count?: number;
+  /**
+   * The name of a Spec's directory under `.scratch/`: the Run sees only that Spec's Issues. A Spec without Issues is
+   * refused before anything changes. Ignored when `store` is given. Defaults to every Spec.
+   */
+  spec?: string;
   log?: (line: string) => void;
 }
 
@@ -111,10 +116,11 @@ export async function runWorkflow(options: RunOptions): Promise<RunResult> {
   if (!Number.isInteger(count) || count < 1) {
     throw new Error(`count must be a positive whole number, got ${count}.`);
   }
+  if (options.spec !== undefined) await checkSpec(options.repoDir, options.spec);
   const targetBranch = options.targetBranch ?? (await git(options.repoDir, "branch", "--show-current"));
   if (!targetBranch) throw new Error("No target branch: check out a branch, or pass targetBranch.");
   const config = options.config ?? (await loadConfig(options.repoDir));
-  const store = options.store ?? createIssueStore(options.repoDir, { stack: config.stack });
+  const store = options.store ?? createIssueStore(options.repoDir, { stack: config.stack, spec: options.spec });
   const publisher = options.publisher ?? createGitHubPublisher(options.repoDir);
   // A half-finished merge makes every pull fail, and a Run must not build on a conflicted file: stop before catch-up.
   const unmerged = await unmergedFiles(options.repoDir);

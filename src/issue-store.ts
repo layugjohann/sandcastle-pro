@@ -68,6 +68,37 @@ export interface IssueStoreOptions {
    * satisfied.
    */
   stack?: StackMode;
+  /**
+   * The name of a Spec's directory under `.scratch/`. When set, the store sees only that Spec's Issues: every method
+   * reads and returns them alone, so another Spec's Issues are never picked, resumed, caught up or counted in the Stack.
+   */
+  spec?: string;
+}
+
+/** The Specs under `.scratch/` that have at least one Issue file, by directory name, sorted. */
+export async function specsWithIssues(repoDir: string): Promise<string[]> {
+  const scratch = join(repoDir, ".scratch");
+  if (!existsSync(scratch)) return [];
+  const specs: string[] = [];
+  for (const feature of await readdir(scratch, { withFileTypes: true })) {
+    if (!feature.isDirectory()) continue;
+    const issuesDir = join(scratch, feature.name, "issues");
+    if (!existsSync(issuesDir)) continue;
+    if ((await readdir(issuesDir)).some((name) => ISSUE_FILE.test(name))) specs.push(feature.name);
+  }
+  return specs.sort();
+}
+
+/**
+ * Throws, naming the Specs that have Issues, unless `spec` is the directory name of one of them. Reads only, so a
+ * refused Spec changes nothing.
+ */
+export async function checkSpec(repoDir: string, spec: string): Promise<void> {
+  const specs = await specsWithIssues(repoDir);
+  if (specs.includes(spec)) return;
+  const why = existsSync(join(repoDir, ".scratch", spec)) ? "has no Issues" : "does not exist";
+  const known = specs.length > 0 ? `Specs with Issues: ${specs.join(", ")}.` : "No Spec has Issues.";
+  throw new Error(`Spec ${JSON.stringify(spec)} ${why}: there are no Issue files under .scratch/${spec}/issues/. ${known}`);
 }
 
 export interface PausedAt {
@@ -356,6 +387,7 @@ export function createIssueStore(repoDir: string, options: IssueStoreOptions = {
     const found: { id: string; number: number; path: string }[] = [];
     for (const feature of await readdir(scratch, { withFileTypes: true })) {
       if (!feature.isDirectory()) continue;
+      if (options.spec !== undefined && feature.name !== options.spec) continue;
       const issuesDir = join(scratch, feature.name, "issues");
       if (!existsSync(issuesDir)) continue;
       for (const name of await readdir(issuesDir)) {

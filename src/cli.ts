@@ -4,12 +4,13 @@ import { parseArgs } from "node:util";
 import { resolveAuth } from "./auth.js";
 import { loadConfig, SANDBOXES, type SandboxChoice } from "./config.js";
 import { initProject } from "./init.js";
+import { checkSpec } from "./issue-store.js";
 import { runWorkflow, type IssueResult } from "./run-workflow.js";
 import { createSandcastleAgent } from "./sandcastle-agent.js";
 import { withTerminalPrompt } from "./terminal-prompt.js";
 
 const USAGE = `Usage: npx sandcastle-pro init [--gate CMD ...] [--sandbox native|docker] [--non-interactive]
-       npx sandcastle-pro run [--count N]
+       npx sandcastle-pro run [--spec FEATURE] [--count N]
 
   init   Make this project ready for Runs. Never overwrites an existing file.
          Checks Node, git and gh, naming each fix, and ends with the steps still left to do.
@@ -23,7 +24,10 @@ const USAGE = `Usage: npx sandcastle-pro init [--gate CMD ...] [--sandbox native
          --sandbox docker    Docker, for stronger isolation (the default on other OSes)
 
   run    Work through the next ready Issue: Implementer, Review Session, then the Gate.
-         --count N   process up to N Issues, one after another (default 1)
+         --spec FEATURE  work only on the Issues of the Spec in .scratch/FEATURE/: catch-up, resuming,
+                         picking and the Stack ignore every other Spec's Issues
+         --count N       process up to N Issues, one after another (default 1)
+         Issues start from the branch that is checked out, and their Pull Requests target it.
          At the usage limit the Issue is paused and the Run stops; the next run resumes it first.`;
 
 /**
@@ -39,7 +43,7 @@ async function main(argv: string[]): Promise<number> {
     console.error(command ? `Unknown command: ${command}\n\n${USAGE}` : USAGE);
     return 2;
   }
-  const { values } = parseArgs({ args: rest, options: { count: { type: "string" } } });
+  const { values } = parseArgs({ args: rest, options: { count: { type: "string" }, spec: { type: "string" } } });
   const count = values.count === undefined ? 1 : Number(values.count);
   if (!Number.isInteger(count) || count < 1) {
     console.error(`--count must be a positive whole number, got ${JSON.stringify(values.count)}.`);
@@ -47,11 +51,13 @@ async function main(argv: string[]): Promise<number> {
   }
 
   const repoDir = process.cwd();
+  // Before the token is read, so a mistyped Spec is named at once.
+  if (values.spec !== undefined) await checkSpec(repoDir, values.spec);
   const config = await loadConfig(repoDir);
   // Checked before any Issue changes status, so a missing token never leaves an Issue in-progress.
   const auth = resolveAuth(repoDir);
   const agent = createSandcastleAgent({ repoDir, sandbox: config.sandbox, auth });
-  const result = await runWorkflow({ repoDir, agent, config, count });
+  const result = await runWorkflow({ repoDir, agent, config, count, spec: values.spec });
   return result.issues.some((r) => FAILED.has(r.outcome)) ? 1 : 0;
 }
 
